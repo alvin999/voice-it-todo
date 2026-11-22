@@ -296,14 +296,20 @@ export function useTodoStore() {
       let fallbackNotice: string | undefined = undefined;
 
       if (mode === 'smart' && byokConfig?.enabled) {
-        try {
-          const byokResults = await parseNoteWithByok(trimmed, byokConfig);
-          if (byokResults.length > 0) {
-            parsedList = byokResults;
+        if (!byokConfig.apiKey.trim() && byokConfig.provider !== 'ollama') {
+          fallbackNotice = 'AI 金鑰尚未解鎖或未填寫，已改用本機規則整理。';
+        } else {
+          try {
+            const byokResults = await parseNoteWithByok(trimmed, byokConfig);
+            if (byokResults.length > 0) {
+              parsedList = byokResults;
+            } else {
+              fallbackNotice = 'AI 未回傳有效整理結果，已改用本機規則整理。';
+            }
+          } catch (err) {
+            const reason = err instanceof Error ? err.message : '連線異常';
+            fallbackNotice = `AI 智慧分析失敗（${reason}），已改用本機規則整理。`;
           }
-        } catch {
-          // AI 金鑰端點失敗，標註降級提示
-          fallbackNotice = 'AI 整理連線異常，已自動切換為本機規則拆解。';
         }
       }
 

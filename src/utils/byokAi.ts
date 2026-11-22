@@ -191,10 +191,15 @@ export function buildSystemPrompt(): string {
       : '';
 
   return [
-    '你是繁體中文待辦事項整理助手，請將使用者的輸入整理為結構化待辦清單。',
-    '輸入內容可能來自台灣中文語音辨識，請依上下文自動修正明顯同音錯字與語助詞（如「那個、就是」），但勿擅自改變專有名詞或原本的行動原意。',
-    '只輸出合法 JSON，格式為：',
-    '{"items":[{"title":"行動標題","contextNote":"脈絡備註細節","tags":["標籤"],"icon":"圖示ID"}]}',
+    '你是台灣繁體中文待辦事項整理助手，請將使用者的輸入整理為結構化待辦清單。',
+    '輸入內容可能來自台灣中文語音辨識，請依上下文自動修正明顯同音錯字與語助詞（如「那個、就是、然後」），但勿擅自改變專有名詞或原本的行動原意。',
+    '拆分原則（非常重要）：',
+    '1. title：精簡的核心行動標題（建議 4～16 字，例如「買全脂鮮奶」、「週五前寄出報價單」），只保留主要動作與核心對象，不要把整段話塞進標題。',
+    '2. contextNote：將原因、背景、對象細節、時間期限、地點、數量、型號或補充說明拆出並整理在此欄位；若確實沒有額外細節則留空字串 ""。',
+    '3. 若輸入包含多個各自獨立的待辦事項，才拆成多筆 items；單一待辦（即使內容較長）請保持為 1 筆並妥善拆分 title 與 contextNote。',
+    '4. tags：提取關鍵時間或情境標籤（含使用者輸入中的 #標籤，不含 # 符號）。',
+    '只輸出合法 JSON，不要加任何解釋或 Markdown 標記，格式為：',
+    '{"items":[{"title":"精簡行動標題","contextNote":"脈絡備註細節","tags":["標籤"],"icon":"圖示ID"}]}',
     `icon 請從以下 ID 擇一：${ICON_GUIDE}。`,
     fieldInstructions,
   ]
@@ -227,7 +232,11 @@ function normalizeAiItem(item: RawAiItem, rawText: string): ParsedNoteInput | nu
 }
 
 function extractParsedItems(text: string, rawText: string): ParsedNoteInput[] {
-  const match = text.match(/\{[\s\S]*\}/);
+  const cleanedText = text
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  const match = cleanedText.match(/\{[\s\S]*\}/);
   if (!match) return [];
   try {
     const parsed = JSON.parse(match[0]) as RawAiItem & { items?: RawAiItem[] };
@@ -244,7 +253,7 @@ async function callByokLlm(
   systemPrompt: string,
   userPrompt: string,
   config: ByokConfig,
-  options: { temperature?: number; maxTokens?: number } = {}
+  options: { temperature?: number; maxTokens?: number; jsonMode?: boolean } = {}
 ): Promise<string> {
   const preset = PROVIDER_PRESETS[config.provider];
   if (!config.enabled) {
@@ -261,19 +270,26 @@ async function callByokLlm(
   }
 
   const temperature = options.temperature ?? 0.2;
-  const maxTokens = options.maxTokens ?? 512;
+  const maxTokens = options.maxTokens ?? 1536;
 
   if (config.provider === 'gemini') {
     const url = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(
       config.apiKey.trim()
     )}`;
+    const generationConfig: Record<string, unknown> = {
+      temperature,
+      maxOutputTokens: maxTokens,
+    };
+    if (options.jsonMode) {
+      generationConfig.responseMimeType = 'application/json';
+    }
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: { temperature, maxOutputTokens: maxTokens },
+        generationConfig,
       }),
     });
     if (!res.ok) throw new Error(`Gemini API 錯誤 (${res.status})`);
@@ -351,8 +367,15 @@ export async function parseNoteWithByok(
   if (!config.model.trim()) return [];
 
   const systemPrompt = buildSystemPrompt();
-  const rawResponseText = await callByokLlm(systemPrompt, rawText, config);
-  return extractParsedItems(rawResponseText, rawText);
+  const rawResponseText = await callByokLlm(systemPrompt, rawText, config, {
+    jsonMode: true,
+    maxTokens: 1536,
+  });
+  const items = extractParsedItems(rawResponseText, rawText);
+  if (items.length === 0) {
+    throw new Error('AI 回傳格式無法解析，請稍後再試或切換模型');
+  }
+  return items;
 }
 
 /**

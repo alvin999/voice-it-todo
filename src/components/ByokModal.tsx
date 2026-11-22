@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { KeyRound, Lock, RefreshCw, ShieldCheck, Unlock, X } from 'lucide-react';
 import type { ByokConfig, ByokProvider, KeyStorageMode } from '../types';
 import {
@@ -70,6 +70,8 @@ export function ByokModal({
   const [detecting, setDetecting] = useState(false);
   const [detectError, setDetectError] = useState<string | null>(null);
   const [detectTick, setDetectTick] = useState(0);
+  const configEnabledRef = useRef(config.enabled);
+  configEnabledRef.current = config.enabled;
 
   useEffect(() => {
     if (open) {
@@ -120,11 +122,13 @@ export function ByokModal({
           if (list.length === 0) {
             setDraft((prev) => (prev.model === '' ? prev : { ...prev, model: '' }));
           } else {
-            setDraft((prev) =>
-              list.some((m) => m.id === prev.model)
-                ? prev
-                : { ...prev, model: list[0].id }
-            );
+            setDraft((prev) => ({
+              ...prev,
+              enabled: prev.enabled || !configEnabledRef.current,
+              model: list.some((m) => m.id === prev.model)
+                ? prev.model
+                : list[0].id,
+            }));
           }
         })
         .catch((err: unknown) => {

@@ -63,6 +63,7 @@ import type {
 } from './types';
 import {
   editTodoWithVoice,
+  parseNoteWithByok,
   proofreadTranscriptWithByok,
   PROVIDER_PRESETS,
 } from './utils/byokAi';
@@ -894,12 +895,28 @@ export function App() {
   } | null>(null);
   const commandUndoTimerRef = useRef<number | null>(null);
   const [isProofreading, setIsProofreading] = useState(false);
+  const [isOrganizingDraft, setIsOrganizingDraft] = useState(false);
   const [proofreadBackup, setProofreadBackup] = useState<{
     title: string;
     context: string;
   } | null>(null);
+  const [toastNotice, setToastNotice] = useState<{
+    message: string;
+    variant: 'error' | 'info';
+  } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   const byok = useByokConfig();
+
+  const showToast = (message: string, variant: 'error' | 'info' = 'info') => {
+    setToastNotice({ message, variant });
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastNotice(null);
+    }, 5000);
+  };
 
   const glossaryRef = useRef(glossary);
   glossaryRef.current = glossary;
@@ -913,6 +930,18 @@ export function App() {
   voiceCommandsEnabledRef.current = voiceCommandsEnabled;
   const rerecordingIdRef = useRef(rerecordingSegmentId);
   rerecordingIdRef.current = rerecordingSegmentId;
+  const parseModeRef = useRef(parseMode);
+  parseModeRef.current = parseMode;
+  const byokConfigRef = useRef(byok.config);
+  byokConfigRef.current = byok.config;
+  const byokLockedRef = useRef(byok.isLocked);
+  byokLockedRef.current = byok.isLocked;
+  const hasManualIconRef = useRef(hasManualIcon);
+  hasManualIconRef.current = hasManualIcon;
+  const usedVoiceInDraftRef = useRef(usedVoiceInDraft);
+  usedVoiceInDraftRef.current = usedVoiceInDraft;
+  const isOrganizingDraftRef = useRef(isOrganizingDraft);
+  isOrganizingDraftRef.current = isOrganizingDraft;
 
   const updateGlossary = (next: GlossaryEntry[]) => {
     setGlossary(next);
@@ -960,10 +989,75 @@ export function App() {
     }, 4500);
   };
 
+  const organizeDraftWithAi = async (silentWhenDisabled = false) => {
+    const currentTitle = draftTitleRef.current.trim();
+    const currentContext = draftContextRef.current.trim();
+    const combined = [currentTitle, currentContext].filter(Boolean).join('\n');
+    if (!combined || isOrganizingDraftRef.current) return;
+
+    const currentConfig = byokConfigRef.current;
+    if (!currentConfig.enabled || byokLockedRef.current) {
+      if (!silentWhenDisabled) {
+        showToast(
+          byokLockedRef.current
+            ? 'AI 金鑰已鎖定，請先解鎖後再進行智慧分析'
+            : '請先設定並啟用 AI 金鑰',
+          'error'
+        );
+      }
+      return;
+    }
+
+    setIsOrganizingDraft(true);
+    setAiNotice(null);
+    try {
+      const backup = {
+        title: draftTitleRef.current,
+        context: draftContextRef.current,
+      };
+      const items = await parseNoteWithByok(combined, currentConfig);
+      if (items.length === 1) {
+        const first = items[0];
+        setProofreadBackup(backup);
+        setDraftTitle(first.title);
+        setDraftContext(first.contextNote);
+        setVoiceSegments([]);
+        if (!hasManualIconRef.current && first.icon) {
+          setSelectedIcon(first.icon);
+        }
+        showToast('AI 已自動整理標題與內文', 'info');
+      } else if (items.length > 1) {
+        showToast(
+          `AI 偵測到 ${items.length} 項待辦，點擊「新增便利貼」將自動拆分為 ${items.length} 張卡片`,
+          'info'
+        );
+      }
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : '無法連線至 AI 模型';
+      showToast(`AI 無法分析語音內容：${reason}`, 'error');
+    } finally {
+      setIsOrganizingDraft(false);
+    }
+  };
+
+  const organizeDraftRef = useRef(organizeDraftWithAi);
+  organizeDraftRef.current = organizeDraftWithAi;
+
   const voice = useVoiceInput({
     lang: 'zh-TW',
     continuous: true,
     maxAlternatives: 5,
+    onSessionEnd: () => {
+      if (
+        parseModeRef.current === 'smart' &&
+        usedVoiceInDraftRef.current &&
+        byokConfigRef.current.enabled &&
+        !byokLockedRef.current &&
+        (draftTitleRef.current.trim() || draftContextRef.current.trim())
+      ) {
+        void organizeDraftRef.current(true);
+      }
+    },
     onFinalResult: (result: VoiceRecognitionResult) => {
       const normalizedCmd = result.text.replace(/[\s,，.。!！?？]/g, '');
 
@@ -1120,7 +1214,7 @@ export function App() {
         setSelectedIcon('sticky-note');
         setHasManualIcon(false);
         if (res.fallbackNotice) {
-          setAiNotice(res.fallbackNotice);
+          showToast(res.fallbackNotice, 'error');
         } else {
           setAiNotice(null);
         }
@@ -1223,8 +1317,9 @@ export function App() {
       setDraftTitle(corrected.title);
       setDraftContext(corrected.contextNote);
     } catch (err) {
-      setAiNotice(
-        err instanceof Error ? err.message : 'AI 錯字校對失敗，請檢查金鑰設定或稍後再試。'
+      showToast(
+        err instanceof Error ? `AI 錯字校對失敗：${err.message}` : 'AI 錯字校對失敗，請檢查金鑰設定或稍後再試。',
+        'error'
       );
     } finally {
       setIsProofreading(false);
@@ -1680,25 +1775,37 @@ export function App() {
                 type="button"
                 className="btn-secondary"
                 onClick={handleRevertProofread}
-                title="還原至 AI 校對前的內容"
+                title="還原至 AI 整理前的內容"
               >
                 <RotateCcw size={14} />
-                <span>還原校對前</span>
+                <span>還原整理前</span>
               </button>
             ) : (
               byok.config.enabled &&
               !byok.isLocked &&
               (draftTitle.trim() || draftContext.trim()) && (
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => void handleProofreadDraft()}
-                  disabled={isProofreading}
-                  title="只修正台灣中文同音錯字與標點，不拆分卡片"
-                >
-                  <Wand2 size={14} />
-                  <span>{isProofreading ? '校對中...' : 'AI 錯字校對'}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => void organizeDraftWithAi(false)}
+                    disabled={isOrganizingDraft || isProofreading}
+                    title="立即用 AI 分析內容，自動拆分為精簡標題與脈絡內文"
+                  >
+                    <Sparkles size={14} />
+                    <span>{isOrganizingDraft ? '分析中...' : 'AI 拆標題／內文'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => void handleProofreadDraft()}
+                    disabled={isProofreading || isOrganizingDraft}
+                    title="只修正台灣中文同音錯字與標點，不拆分卡片"
+                  >
+                    <Wand2 size={14} />
+                    <span>{isProofreading ? '校對中...' : 'AI 錯字校對'}</span>
+                  </button>
+                </>
               )
             )}
             <span className="shortcut-hint">
@@ -1709,7 +1816,7 @@ export function App() {
             <button
               type="submit"
               className="btn-primary"
-              disabled={(!draftTitle.trim() && !draftContext.trim()) || isSubmitting}
+              disabled={(!draftTitle.trim() && !draftContext.trim()) || isSubmitting || isOrganizingDraft}
             >
               <Plus size={16} />
               <span>{isSubmitting ? '解析中...' : '新增便利貼'}</span>
@@ -2019,6 +2126,25 @@ export function App() {
         onChange={updateGlossary}
         onClose={() => setGlossaryModalOpen(false)}
       />
+
+      {toastNotice && (
+        <aside
+          className={`toast-notice ${toastNotice.variant === 'error' ? 'is-error' : ''}`}
+          role={toastNotice.variant === 'error' ? 'alert' : 'status'}
+          aria-live="polite"
+        >
+          <span>{toastNotice.message}</span>
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ width: 20, height: 20 }}
+            onClick={() => setToastNotice(null)}
+            aria-label="關閉通知"
+          >
+            <X size={12} />
+          </button>
+        </aside>
+      )}
 
       {recentlyDeleted && (
         <aside className="toast-undo" role="status" aria-live="polite">

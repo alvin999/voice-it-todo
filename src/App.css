@@ -1224,6 +1224,41 @@ select.field-input {
   color: #ffffff;
 }
 
+.toast-notice {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 65;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(92vw, 520px);
+  padding: 10px 16px;
+  border-radius: var(--radius-full);
+  background: var(--ink-900);
+  color: var(--paper-50);
+  box-shadow: var(--shadow-modal);
+  font-size: 0.84rem;
+  animation: slideUpFade 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.toast-notice.is-error {
+  background: #8f2d24;
+  color: #fff8f7;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.toast-notice .icon-btn {
+  color: inherit;
+  opacity: 0.8;
+}
+
+.toast-notice .icon-btn:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.14);
+}
+
 @keyframes slideUpFade {
   from {
     opacity: 0;

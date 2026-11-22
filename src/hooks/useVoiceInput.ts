@@ -54,6 +54,7 @@ export interface UseVoiceInputOptions {
   maxAlternatives?: number;
   onFinalTranscript?: (text: string) => void;
   onFinalResult?: (result: VoiceRecognitionResult) => void;
+  onSessionEnd?: () => void;
 }
 
 export function useVoiceInput({
@@ -62,6 +63,7 @@ export function useVoiceInput({
   maxAlternatives = 5,
   onFinalTranscript,
   onFinalResult,
+  onSessionEnd,
 }: UseVoiceInputOptions = {}) {
   const [isSupported] = useState(() => getSpeechRecognitionCtor() !== null);
   const [isListening, setIsListening] = useState(false);
@@ -73,6 +75,8 @@ export function useVoiceInput({
   onFinalRef.current = onFinalTranscript;
   const onFinalResultRef = useRef(onFinalResult);
   onFinalResultRef.current = onFinalResult;
+  const onSessionEndRef = useRef(onSessionEnd);
+  onSessionEndRef.current = onSessionEnd;
 
   const stop = useCallback(() => {
     recognitionRef.current?.stop();
@@ -171,6 +175,7 @@ export function useVoiceInput({
       setIsListening(false);
       setInterimText('');
       recognitionRef.current = null;
+      onSessionEndRef.current?.();
     };
 
     recognitionRef.current = recognition;
