@@ -12,6 +12,7 @@ import {
   parseNoteWithByok,
   proofreadTranscriptWithByok,
 } from '../utils/byokAi';
+import { extractHashtags } from '../utils/hashtagParser';
 import {
   buildFieldSkeleton,
   getIconFieldConfig,
@@ -85,17 +86,10 @@ export function useDraftComposer({
   } | null>(null);
 
   // 即時擷取輸入框中的 #標籤 以進行視覺渲染
-  const liveDraftHashtags = useMemo(() => {
-    const combined = `${draftTitle} ${draftContext}`;
-    const matches = combined.match(/[#＃]([^\s#＃,，.。;；]+)/g);
-    if (!matches) return [];
-    const unique = new Set<string>();
-    for (const m of matches) {
-      const clean = m.replace(/^[#＃]/, '').trim();
-      if (clean) unique.add(clean);
-    }
-    return Array.from(unique);
-  }, [draftTitle, draftContext]);
+  const liveDraftHashtags = useMemo(
+    () => extractHashtags(`${draftTitle} ${draftContext}`),
+    [draftTitle, draftContext]
+  );
 
   const glossaryRef = useRef(glossary);
   glossaryRef.current = glossary;

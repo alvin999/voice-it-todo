@@ -33,22 +33,22 @@ const STORAGE_MODES: Array<{
   label: string;
   desc: string;
 }> = [
-  {
-    value: 'transparent',
-    label: '本機透明加密',
-    desc: 'AES-GCM 加密後存本機，金鑰綁定此瀏覽器 IndexedDB，免輸密碼自動解鎖',
-  },
-  {
-    value: 'password',
-    label: '密碼加密',
-    desc: 'PBKDF2 + AES-GCM 加密，重整頁面後需輸入密碼解鎖金鑰',
-  },
-  {
-    value: 'plain',
-    label: '無加密',
-    desc: '明文存於本機 localStorage',
-  },
-];
+    {
+      value: 'transparent',
+      label: '本機透明加密',
+      desc: 'AES-GCM 加密後存本機，金鑰綁定此瀏覽器 IndexedDB，免輸密碼自動解鎖',
+    },
+    {
+      value: 'password',
+      label: '密碼加密',
+      desc: 'PBKDF2 + AES-GCM 加密，重整頁面後需輸入密碼解鎖金鑰',
+    },
+    {
+      value: 'plain',
+      label: '無加密',
+      desc: '明文存於本機 localStorage',
+    },
+  ];
 
 export function ByokModal({
   open,
@@ -295,7 +295,7 @@ export function ByokModal({
                 />
               </label>
               <p className="field-help">
-                金鑰僅存於你的瀏覽器本機，不會上傳至 Cloudflare D1 資料庫。
+                金鑰僅存於你的瀏覽器本機，不會上傳至雲端。
               </p>
             </div>
 
@@ -414,9 +414,8 @@ export function ByokModal({
                     {STORAGE_MODES.map((m) => (
                       <label
                         key={m.value}
-                        className={`storage-mode-item ${
-                          draft.storageMode === m.value ? 'is-active' : ''
-                        }`}
+                        className={`storage-mode-item ${draft.storageMode === m.value ? 'is-active' : ''
+                          }`}
                       >
                         <input
                           type="radio"

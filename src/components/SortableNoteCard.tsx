@@ -24,6 +24,7 @@ import type {
   VoiceEditSuggestion,
 } from '../types';
 import { editTodoWithVoice } from '../utils/byokAi';
+import { mergeHashtags } from '../utils/hashtagParser';
 import { parseLocalVoiceEdit } from '../utils/localVoiceEdit';
 import { getNoteIconMeta, NOTE_ICON_META } from '../utils/noteIcons';
 import { applyGlossary } from '../utils/voiceGlossary';
@@ -134,16 +135,7 @@ export function SortableNoteCard({
 
   const handleSaveEdit = () => {
     // 檢查編輯內容中是否包含 #標籤 並提煉至 tags
-    const extractedTags = [...todo.tags];
-    const tagMatches = `${editTitle} ${editContext}`.match(/[#＃]([^\s#＃,，.。;；]+)/g);
-    if (tagMatches) {
-      for (const m of tagMatches) {
-        const clean = m.replace(/^[#＃]/, '').trim();
-        if (clean && !extractedTags.includes(clean)) {
-          extractedTags.push(clean);
-        }
-      }
-    }
+    const extractedTags = mergeHashtags(todo.tags, `${editTitle} ${editContext}`);
 
     const nextTitle = editTitle.trim();
     if (!nextTitle) return;
@@ -286,16 +278,10 @@ export function SortableNoteCard({
 
     const nextContext = voiceSuggestion.contextNote.trim();
     // 檢查預覽微調後的內容中是否包含 #標籤 並合併去重至 tags
-    const mergedTags = [...voiceSuggestion.tags];
-    const tagMatches = `${nextTitle} ${nextContext}`.match(/[#＃]([^\s#＃,，.。;；]+)/g);
-    if (tagMatches) {
-      for (const m of tagMatches) {
-        const clean = m.replace(/^[#＃]/, '').trim();
-        if (clean && !mergedTags.includes(clean)) {
-          mergedTags.push(clean);
-        }
-      }
-    }
+    const mergedTags = mergeHashtags(
+      voiceSuggestion.tags,
+      `${nextTitle} ${nextContext}`
+    );
 
     onUpdate(todo.id, {
       title: nextTitle,

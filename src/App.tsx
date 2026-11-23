@@ -16,12 +16,6 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import {
-  BookText,
-  Cloud,
-  HardDrive,
-  KeyRound,
-  Lock,
-  Search,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -31,6 +25,8 @@ import { NoteComposer } from './components/NoteComposer';
 import { SortableNoteCard } from './components/SortableNoteCard';
 import { SyncModal } from './components/SyncModal';
 import { ToastContainer, type ToastNotice } from './components/ToastContainer';
+import { TodoToolbar } from './components/TodoToolbar';
+import { TopBar } from './components/TopBar';
 import { VoiceGlossaryModal } from './components/VoiceGlossaryModal';
 import { useByokConfig } from './hooks/useByokConfig';
 import { useDraftComposer } from './hooks/useDraftComposer';
@@ -40,7 +36,6 @@ import type {
   GlossaryEntry,
   Todo,
 } from './types';
-import { PROVIDER_PRESETS } from './utils/byokAi';
 import {
   loadGlossary,
   saveGlossary,
@@ -207,68 +202,17 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <header className="top-bar">
-        <div className="brand">
-          <div className="brand-mark">
-            <img src="/favicon.svg" alt="大方無虞 VoiceItTodo" className="brand-logo-img" />
-          </div>
-          <div>
-            <h1 className="brand-title">大方無虞 VoiceItTodo</h1>
-            <p className="brand-subtitle">大方吾語，大方無虞</p>
-          </div>
-        </div>
-
-        <div className="top-actions">
-          <button
-            type="button"
-            className="sync-pill"
-            onClick={() => setGlossaryModalOpen(true)}
-            title="管理語音錯字自動替換詞庫"
-          >
-            <BookText size={14} />
-            <span>
-              語音詞庫
-              {glossary.filter((e) => e.enabled).length > 0
-                ? ` (${glossary.filter((e) => e.enabled).length})`
-                : ''}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            className={`sync-pill ${byok.config.enabled && !byok.isLocked ? 'is-cloud' : ''}`}
-            onClick={() => setByokModalOpen(true)}
-            title="設定 AI 金鑰 (Ollama / Groq / Gemini / OpenAI / Claude)"
-          >
-            {byok.isLocked ? <Lock size={14} /> : <KeyRound size={14} />}
-            <span>
-              {byok.isLocked
-                ? 'AI 已鎖定'
-                : byok.config.enabled
-                  ? `AI: ${PROVIDER_PRESETS[byok.config.provider].label}`
-                  : 'AI 金鑰'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            className={`sync-pill ${syncStatus.mode === 'cloud' ? 'is-cloud' : ''} ${syncStatus.error ? 'has-error' : ''
-              }`}
-            onClick={() => setSyncModalOpen(true)}
-          >
-            {syncStatus.mode === 'cloud' ? <Cloud size={15} /> : <HardDrive size={15} />}
-            <span>
-              {authLoading
-                ? '檢查登入...'
-                : syncStatus.syncing
-                  ? '同步中...'
-                  : user
-                    ? `${user.name} · 雲端同步`
-                    : '本機儲存 · 登入同步'}
-            </span>
-          </button>
-        </div>
-      </header>
+      <TopBar
+        activeGlossaryCount={glossary.filter((e) => e.enabled).length}
+        byokConfig={byok.config}
+        byokLocked={byok.isLocked}
+        user={user}
+        authLoading={authLoading}
+        syncStatus={syncStatus}
+        onOpenGlossary={() => setGlossaryModalOpen(true)}
+        onOpenByok={() => setByokModalOpen(true)}
+        onOpenSync={() => setSyncModalOpen(true)}
+      />
 
       <NoteComposer
         composer={composer}
@@ -295,52 +239,14 @@ export function App() {
 
       {syncStatus.error && <div className="error-toast">{syncStatus.error}</div>}
 
-      <div className="toolbar">
-        <div className="filter-tabs" role="tablist">
-          <button
-            type="button"
-            className={`filter-tab ${filter === 'all' ? 'is-active' : ''}`}
-            onClick={() => setFilter('all')}
-          >
-            全部 ({todos.length})
-          </button>
-          <button
-            type="button"
-            className={`filter-tab ${filter === 'active' ? 'is-active' : ''}`}
-            onClick={() => setFilter('active')}
-          >
-            進行中 ({activeCount})
-          </button>
-          <button
-            type="button"
-            className={`filter-tab ${filter === 'completed' ? 'is-active' : ''}`}
-            onClick={() => setFilter('completed')}
-          >
-            已完成 ({todos.length - activeCount})
-          </button>
-        </div>
-
-        <div className="search-box">
-          <Search size={15} color="#8b9098" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="搜尋標題、脈絡或逐字稿..."
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              className="icon-btn"
-              style={{ width: 22, height: 22 }}
-              onClick={() => setSearchQuery('')}
-              aria-label="清除搜尋"
-            >
-              <X size={13} />
-            </button>
-          )}
-        </div>
-      </div>
+      <TodoToolbar
+        filter={filter}
+        onFilterChange={setFilter}
+        totalCount={todos.length}
+        activeCount={activeCount}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+      />
 
       {hasSeedTodos && (
         <div className="seed-banner" role="status">
