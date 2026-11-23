@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DndContext,
   closestCenter,
@@ -21,47 +21,27 @@ import {
   HardDrive,
   KeyRound,
   Lock,
-  Mic,
-  MicOff,
-  Plus,
-  RotateCcw,
   Search,
   Sparkles,
-  Wand2,
   X,
 } from 'lucide-react';
 import { ByokModal } from './components/ByokModal';
-import { IconPickerPopover } from './components/IconPickerPopover';
 import { IconTemplateModal } from './components/IconTemplateModal';
+import { NoteComposer } from './components/NoteComposer';
 import { SortableNoteCard } from './components/SortableNoteCard';
 import { SyncModal } from './components/SyncModal';
 import { ToastContainer, type ToastNotice } from './components/ToastContainer';
 import { VoiceGlossaryModal } from './components/VoiceGlossaryModal';
-import { VoiceSegmentEditor } from './components/VoiceSegmentEditor';
 import { useByokConfig } from './hooks/useByokConfig';
+import { useDraftComposer } from './hooks/useDraftComposer';
 import { isSeedTodo, useTodoStore } from './hooks/useTodoStore';
-import { useVoiceInput } from './hooks/useVoiceInput';
 import type {
   FilterType,
   GlossaryEntry,
-  InputParseMode,
-  NoteIconId,
   Todo,
-  VoiceRecognitionResult,
-  VoiceSegment,
 } from './types';
+import { PROVIDER_PRESETS } from './utils/byokAi';
 import {
-  parseNoteWithByok,
-  proofreadTranscriptWithByok,
-  PROVIDER_PRESETS,
-} from './utils/byokAi';
-import {
-  buildFieldSkeleton,
-  getIconFieldConfig,
-  getNoteIconMeta,
-} from './utils/noteIcons';
-import {
-  applyGlossary,
   loadGlossary,
   saveGlossary,
   upsertGlossaryEntry,
@@ -89,63 +69,18 @@ export function App() {
     clearSeedTodos,
   } = useTodoStore();
 
-  const [draftTitle, setDraftTitle] = useState('');
-  const [draftContext, setDraftContext] = useState('');
-  const titleInputRef = useRef<HTMLInputElement>(null);
-  const contextInputRef = useRef<HTMLTextAreaElement>(null);
-  const [selectedIcon, setSelectedIcon] = useState<NoteIconId>('sticky-note');
-  const [hasManualIcon, setHasManualIcon] = useState(false);
-  const [parseMode, setParseMode] = useState<InputParseMode>('smart');
-  const [usedVoiceInDraft, setUsedVoiceInDraft] = useState(false);
-
-  // 即時擷取輸入框中的 #標籤 以進行視覺渲染
-  const liveDraftHashtags = useMemo(() => {
-    const combined = `${draftTitle} ${draftContext}`;
-    const matches = combined.match(/[#＃]([^\s#＃,，.。;；]+)/g);
-    if (!matches) return [];
-    const unique = new Set<string>();
-    for (const m of matches) {
-      const clean = m.replace(/^[#＃]/, '').trim();
-      if (clean) unique.add(clean);
-    }
-    return Array.from(unique);
-  }, [draftTitle, draftContext]);
   const [filter, setFilter] = useState<FilterType>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [byokModalOpen, setByokModalOpen] = useState(false);
   const [templateModalOpen, setTemplateModalOpen] = useState(false);
   const [, setTemplateUpdateTick] = useState(0);
-  const lastAutoSkeletonRef = useRef<string>('');
-  const [templatePrompt, setTemplatePrompt] = useState<{
-    icon: NoteIconId;
-    label: string;
-    skeleton: string;
-  } | null>(null);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
   const [recentlyDeleted, setRecentlyDeleted] = useState<Todo | null>(null);
   const undoTimeoutRef = useRef<number | null>(null);
 
-  // 語音編輯模式：個人詞庫、草稿分段、單段重錄、語音控制指令與 AI 校對
   const [glossary, setGlossary] = useState<GlossaryEntry[]>(loadGlossary);
   const [glossaryModalOpen, setGlossaryModalOpen] = useState(false);
-  const [voiceSegments, setVoiceSegments] = useState<VoiceSegment[]>([]);
-  const [segmentUndoStack, setSegmentUndoStack] = useState<
-    Array<{ title: string; context: string; segments: VoiceSegment[] }>
-  >([]);
-  const [rerecordingSegmentId, setRerecordingSegmentId] = useState<string | null>(null);
-  const [voiceCommandsEnabled, setVoiceCommandsEnabled] = useState(true);
-  const [commandUndoNotice, setCommandUndoNotice] = useState<{
-    label: string;
-    snapshot: { title: string; context: string; segments: VoiceSegment[] };
-  } | null>(null);
-  const commandUndoTimerRef = useRef<number | null>(null);
-  const [isProofreading, setIsProofreading] = useState(false);
-  const [isOrganizingDraft, setIsOrganizingDraft] = useState(false);
-  const [proofreadBackup, setProofreadBackup] = useState<{
-    title: string;
-    context: string;
-  } | null>(null);
   const [toastNotice, setToastNotice] = useState<ToastNotice | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -161,243 +96,23 @@ export function App() {
     }, 5000);
   };
 
-  const glossaryRef = useRef(glossary);
-  glossaryRef.current = glossary;
-  const draftTitleRef = useRef(draftTitle);
-  draftTitleRef.current = draftTitle;
-  const draftContextRef = useRef(draftContext);
-  draftContextRef.current = draftContext;
-  const voiceSegmentsRef = useRef(voiceSegments);
-  voiceSegmentsRef.current = voiceSegments;
-  const voiceCommandsEnabledRef = useRef(voiceCommandsEnabled);
-  voiceCommandsEnabledRef.current = voiceCommandsEnabled;
-  const rerecordingIdRef = useRef(rerecordingSegmentId);
-  rerecordingIdRef.current = rerecordingSegmentId;
-  const parseModeRef = useRef(parseMode);
-  parseModeRef.current = parseMode;
-  const byokConfigRef = useRef(byok.config);
-  byokConfigRef.current = byok.config;
-  const byokLockedRef = useRef(byok.isLocked);
-  byokLockedRef.current = byok.isLocked;
-  const hasManualIconRef = useRef(hasManualIcon);
-  hasManualIconRef.current = hasManualIcon;
-  const usedVoiceInDraftRef = useRef(usedVoiceInDraft);
-  usedVoiceInDraftRef.current = usedVoiceInDraft;
-  const isOrganizingDraftRef = useRef(isOrganizingDraft);
-  isOrganizingDraftRef.current = isOrganizingDraft;
-
   const updateGlossary = (next: GlossaryEntry[]) => {
     setGlossary(next);
     saveGlossary(next);
   };
 
   const handleLearnGlossary = (wrong: string, correct: string) => {
-    const next = upsertGlossaryEntry(glossaryRef.current, wrong, correct);
+    const next = upsertGlossaryEntry(glossary, wrong, correct);
     updateGlossary(next);
   };
 
-  const rebuildDraftFromSegments = (nextSegments: VoiceSegment[]) => {
-    const titleParts = nextSegments
-      .filter((s) => s.target === 'title')
-      .map((s) => s.text.trim())
-      .filter(Boolean);
-    const contextParts = nextSegments
-      .filter((s) => s.target === 'context')
-      .map((s) => s.text.trim())
-      .filter(Boolean);
-    setDraftTitle(titleParts.join(' '));
-    setDraftContext(contextParts.join(' '));
-  };
-
-  const pushUndoSnapshot = () => {
-    const snapshot = {
-      title: draftTitleRef.current,
-      context: draftContextRef.current,
-      segments: voiceSegmentsRef.current,
-    };
-    setSegmentUndoStack((prev) => [...prev.slice(-9), snapshot]);
-    return snapshot;
-  };
-
-  const showCommandUndoBanner = (
-    label: string,
-    snapshot: { title: string; context: string; segments: VoiceSegment[] }
-  ) => {
-    setCommandUndoNotice({ label, snapshot });
-    if (commandUndoTimerRef.current) {
-      window.clearTimeout(commandUndoTimerRef.current);
-    }
-    commandUndoTimerRef.current = window.setTimeout(() => {
-      setCommandUndoNotice(null);
-    }, 4500);
-  };
-
-  const organizeDraftWithAi = async (silentWhenDisabled = false) => {
-    const currentTitle = draftTitleRef.current.trim();
-    const currentContext = draftContextRef.current.trim();
-    const combined = [currentTitle, currentContext].filter(Boolean).join('\n');
-    if (!combined || isOrganizingDraftRef.current) return;
-
-    const currentConfig = byokConfigRef.current;
-    if (!currentConfig.enabled || byokLockedRef.current) {
-      if (!silentWhenDisabled) {
-        showToast(
-          byokLockedRef.current
-            ? 'AI 金鑰已鎖定，請先解鎖後再進行智慧分析'
-            : '請先設定並啟用 AI 金鑰',
-          'error'
-        );
-      }
-      return;
-    }
-
-    setIsOrganizingDraft(true);
-    setAiNotice(null);
-    try {
-      const backup = {
-        title: draftTitleRef.current,
-        context: draftContextRef.current,
-      };
-      const items = await parseNoteWithByok(combined, currentConfig);
-      if (items.length === 1) {
-        const first = items[0];
-        setProofreadBackup(backup);
-        setDraftTitle(first.title);
-        setDraftContext(first.contextNote);
-        setVoiceSegments([]);
-        if (!hasManualIconRef.current && first.icon) {
-          setSelectedIcon(first.icon);
-        }
-        showToast('AI 已自動整理標題與內文', 'info');
-      } else if (items.length > 1) {
-        showToast(
-          `AI 偵測到 ${items.length} 項待辦，點擊「新增便利貼」將自動拆分為 ${items.length} 張卡片`,
-          'info'
-        );
-      }
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : '無法連線至 AI 模型';
-      showToast(`AI 無法分析語音內容：${reason}`, 'error');
-    } finally {
-      setIsOrganizingDraft(false);
-    }
-  };
-
-  const organizeDraftRef = useRef(organizeDraftWithAi);
-  organizeDraftRef.current = organizeDraftWithAi;
-
-  const voice = useVoiceInput({
-    lang: 'zh-TW',
-    continuous: true,
-    maxAlternatives: 5,
-    onSessionEnd: () => {
-      if (
-        parseModeRef.current === 'smart' &&
-        usedVoiceInDraftRef.current &&
-        byokConfigRef.current.enabled &&
-        !byokLockedRef.current &&
-        (draftTitleRef.current.trim() || draftContextRef.current.trim())
-      ) {
-        void organizeDraftRef.current(true);
-      }
-    },
-    onFinalResult: (result: VoiceRecognitionResult) => {
-      const normalizedCmd = result.text.replace(/[\s,，.。!！?？]/g, '');
-
-      if (voiceCommandsEnabledRef.current) {
-        if (['刪掉上一句', '刪除上一句', '撤銷上一句'].includes(normalizedCmd)) {
-          const current = voiceSegmentsRef.current;
-          if (current.length > 0) {
-            const snap = pushUndoSnapshot();
-            const nextSegments = current.slice(0, -1);
-            setVoiceSegments(nextSegments);
-            rebuildDraftFromSegments(nextSegments);
-            showCommandUndoBanner('已依語音指令刪除上一句', snap);
-          }
-          return;
-        }
-        if (['全部重來', '清空全部', '清除全部'].includes(normalizedCmd)) {
-          if (
-            draftTitleRef.current.trim() ||
-            draftContextRef.current.trim() ||
-            voiceSegmentsRef.current.length > 0
-          ) {
-            const snap = pushUndoSnapshot();
-            setVoiceSegments([]);
-            setDraftTitle('');
-            setDraftContext('');
-            setProofreadBackup(null);
-            showCommandUndoBanner('已依語音指令清空草稿', snap);
-          }
-          return;
-        }
-        if (['停止錄音', '結束錄音'].includes(normalizedCmd)) {
-          voice.stop();
-          return;
-        }
-      }
-
-      pushUndoSnapshot();
-      setUsedVoiceInDraft(true);
-      setProofreadBackup(null);
-
-      const { text: cleanText, replacements } = applyGlossary(
-        result.text,
-        glossaryRef.current
-      );
-      const target: 'title' | 'context' = !draftTitleRef.current.trim()
-        ? 'title'
-        : 'context';
-
-      const newSegment: VoiceSegment = {
-        id: crypto.randomUUID(),
-        target,
-        text: cleanText,
-        rawText: result.text,
-        alternatives: result.alternatives,
-        replacements,
-      };
-
-      const nextSegments = [...voiceSegmentsRef.current, newSegment];
-      setVoiceSegments(nextSegments);
-
-      if (target === 'title') {
-        setDraftTitle(cleanText);
-      } else {
-        setDraftContext((prev) => (prev.trim() ? `${prev.trimEnd()} ${cleanText}` : cleanText));
-      }
-    },
-  });
-
-  const rerecordVoice = useVoiceInput({
-    lang: 'zh-TW',
-    continuous: false,
-    maxAlternatives: 5,
-    onFinalResult: (result: VoiceRecognitionResult) => {
-      const targetId = rerecordingIdRef.current;
-      setRerecordingSegmentId(null);
-      if (!targetId) return;
-
-      pushUndoSnapshot();
-      const { text: cleanText, replacements } = applyGlossary(
-        result.text,
-        glossaryRef.current
-      );
-      const nextSegments = voiceSegmentsRef.current.map((seg) =>
-        seg.id === targetId
-          ? {
-              ...seg,
-              text: cleanText,
-              rawText: result.text,
-              alternatives: result.alternatives,
-              replacements,
-            }
-          : seg
-      );
-      setVoiceSegments(nextSegments);
-      rebuildDraftFromSegments(nextSegments);
-      setProofreadBackup(null);
-    },
+  const composer = useDraftComposer({
+    byokConfig: byok.config,
+    byokLocked: byok.isLocked,
+    glossary,
+    addTodo,
+    showToast,
+    onClearAiNotice: () => setAiNotice(null),
   });
 
   const sensors = useSensors(
@@ -427,150 +142,6 @@ export function App() {
   );
 
   const hasSeedTodos = useMemo(() => todos.some(isSeedTodo), [todos]);
-
-  const handleSubmit = (e?: React.FormEvent) => {
-    e?.preventDefault();
-    const rawInput = [draftTitle.trim(), draftContext.trim()].filter(Boolean).join('\n');
-    if (!rawInput) return;
-    if (voice.isListening) {
-      voice.stop();
-    }
-    const res = addTodo(rawInput, {
-      icon: selectedIcon,
-      mode: parseMode,
-      respectManualIcon: hasManualIcon,
-      isVoice: usedVoiceInDraft,
-      byokConfig: byok.config,
-      onFallbackNotice: (notice) => showToast(notice, 'error'),
-    });
-    if (res.ok) {
-      setDraftTitle('');
-      setDraftContext('');
-      setVoiceSegments([]);
-      setSegmentUndoStack([]);
-      setProofreadBackup(null);
-      setCommandUndoNotice(null);
-      lastAutoSkeletonRef.current = '';
-      setTemplatePrompt(null);
-      setUsedVoiceInDraft(false);
-      setSelectedIcon('sticky-note');
-      setHasManualIcon(false);
-      if (res.fallbackNotice) {
-        showToast(res.fallbackNotice, 'error');
-      } else {
-        setAiNotice(null);
-      }
-    }
-  };
-
-  const handleSelectAlternative = (segmentId: string, nextRawText: string) => {
-    pushUndoSnapshot();
-    const { text: cleanText, replacements } = applyGlossary(nextRawText, glossary);
-    const nextSegments = voiceSegments.map((seg) =>
-      seg.id === segmentId
-        ? { ...seg, text: cleanText, rawText: nextRawText, replacements }
-        : seg
-    );
-    setVoiceSegments(nextSegments);
-    rebuildDraftFromSegments(nextSegments);
-    setProofreadBackup(null);
-  };
-
-  const handleEditSegmentText = (segmentId: string, nextText: string) => {
-    pushUndoSnapshot();
-    const nextSegments = voiceSegments.map((seg) =>
-      seg.id === segmentId ? { ...seg, text: nextText, replacements: [] } : seg
-    );
-    setVoiceSegments(nextSegments);
-    rebuildDraftFromSegments(nextSegments);
-    setProofreadBackup(null);
-  };
-
-  const handleRevertSegmentGlossary = (segmentId: string) => {
-    pushUndoSnapshot();
-    const nextSegments = voiceSegments.map((seg) =>
-      seg.id === segmentId ? { ...seg, text: seg.rawText, replacements: [] } : seg
-    );
-    setVoiceSegments(nextSegments);
-    rebuildDraftFromSegments(nextSegments);
-  };
-
-  const handleRerecordSegment = (segmentId: string) => {
-    if (rerecordVoice.isListening && rerecordingSegmentId === segmentId) {
-      rerecordVoice.stop();
-      setRerecordingSegmentId(null);
-      return;
-    }
-    if (voice.isListening) {
-      voice.stop();
-    }
-    if (rerecordVoice.isListening) {
-      rerecordVoice.stop();
-    }
-    setRerecordingSegmentId(segmentId);
-    rerecordVoice.start();
-  };
-
-  const handleDeleteSegment = (segmentId: string) => {
-    pushUndoSnapshot();
-    const nextSegments = voiceSegments.filter((seg) => seg.id !== segmentId);
-    setVoiceSegments(nextSegments);
-    rebuildDraftFromSegments(nextSegments);
-    setProofreadBackup(null);
-  };
-
-  const handleUndoSegment = () => {
-    const last = segmentUndoStack[segmentUndoStack.length - 1];
-    if (!last) return;
-    setSegmentUndoStack((prev) => prev.slice(0, -1));
-    setVoiceSegments(last.segments);
-    setDraftTitle(last.title);
-    setDraftContext(last.context);
-    setProofreadBackup(null);
-  };
-
-  const handleApplyCommandUndo = () => {
-    if (!commandUndoNotice) return;
-    const { snapshot } = commandUndoNotice;
-    setVoiceSegments(snapshot.segments);
-    setDraftTitle(snapshot.title);
-    setDraftContext(snapshot.context);
-    setCommandUndoNotice(null);
-    if (commandUndoTimerRef.current) {
-      window.clearTimeout(commandUndoTimerRef.current);
-    }
-  };
-
-  const handleProofreadDraft = async () => {
-    if (isProofreading || !byok.config.enabled || byok.isLocked) return;
-    if (!draftTitle.trim() && !draftContext.trim()) return;
-    setIsProofreading(true);
-    setAiNotice(null);
-    try {
-      const backup = { title: draftTitle, context: draftContext };
-      const corrected = await proofreadTranscriptWithByok(
-        { title: draftTitle, contextNote: draftContext },
-        byok.config
-      );
-      setProofreadBackup(backup);
-      setDraftTitle(corrected.title);
-      setDraftContext(corrected.contextNote);
-    } catch (err) {
-      showToast(
-        err instanceof Error ? `AI 錯字校對失敗：${err.message}` : 'AI 錯字校對失敗，請檢查金鑰設定或稍後再試。',
-        'error'
-      );
-    } finally {
-      setIsProofreading(false);
-    }
-  };
-
-  const handleRevertProofread = () => {
-    if (!proofreadBackup) return;
-    setDraftTitle(proofreadBackup.title);
-    setDraftContext(proofreadBackup.context);
-    setProofreadBackup(null);
-  };
 
   const handleDelete = (id: string) => {
     const target = todos.find((t) => t.id === id);
@@ -609,56 +180,6 @@ export function App() {
 
     const reordered = arrayMove(todos, oldIndex, newIndex);
     void reorderTodos(reordered);
-  };
-
-  const syncDraftContextWithIcon = (icon: NoteIconId) => {
-    const config = getIconFieldConfig(icon);
-    const hasTemplate = config.enabled && config.fields.length > 0;
-    const nextSkeleton = hasTemplate ? buildFieldSkeleton(config.fields) : '';
-
-    // 僅在備註欄空白，或仍為上一個尚未編輯的自動範本時，才直接替換或清空
-    const isUntouched =
-      !draftContext.trim() || draftContext === lastAutoSkeletonRef.current;
-
-    if (isUntouched) {
-      setDraftContext(nextSkeleton);
-      lastAutoSkeletonRef.current = nextSkeleton;
-      setTemplatePrompt(null);
-    } else if (hasTemplate && draftContext !== nextSkeleton) {
-      setTemplatePrompt({
-        icon,
-        label: getNoteIconMeta(icon).label,
-        skeleton: nextSkeleton,
-      });
-    } else {
-      setTemplatePrompt(null);
-    }
-  };
-
-  const handleSelectIcon = (icon: NoteIconId) => {
-    setSelectedIcon(icon);
-    setHasManualIcon(true);
-    syncDraftContextWithIcon(icon);
-  };
-
-  const handleAppendTemplate = () => {
-    if (!templatePrompt) return;
-    setDraftContext((prev) =>
-      prev.trim()
-        ? `${prev.trimEnd()}\n${templatePrompt.skeleton}`
-        : templatePrompt.skeleton
-    );
-    lastAutoSkeletonRef.current = '';
-    setTemplatePrompt(null);
-    contextInputRef.current?.focus();
-  };
-
-  const handleReplaceTemplate = () => {
-    if (!templatePrompt) return;
-    setDraftContext(templatePrompt.skeleton);
-    lastAutoSkeletonRef.current = templatePrompt.skeleton;
-    setTemplatePrompt(null);
-    contextInputRef.current?.focus();
   };
 
   const handleExportJson = () => {
@@ -749,320 +270,13 @@ export function App() {
         </div>
       </header>
 
-      <form
-        className={`composer-card ${voice.isListening ? 'is-listening' : ''}`}
-        onSubmit={handleSubmit}
-      >
-        <div className="composer-input-row">
-          <div
-            className="composer-fields"
-            onClick={(e) => {
-              if (e.target === e.currentTarget && !draftTitle.trim()) {
-                titleInputRef.current?.focus();
-              }
-            }}
-          >
-            <input
-              ref={titleInputRef}
-              type="text"
-              className="composer-title-input"
-              value={draftTitle}
-              placeholder="想記下什麼待辦？（或點擊右側麥克風直接口述）"
-              onChange={(e) => setDraftTitle(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  if (e.ctrlKey || e.metaKey) {
-                    e.preventDefault();
-                    void handleSubmit();
-                  } else {
-                    e.preventDefault();
-                    contextInputRef.current?.focus();
-                  }
-                } else if (e.key === 'ArrowDown') {
-                  e.preventDefault();
-                  contextInputRef.current?.focus();
-                  contextInputRef.current?.setSelectionRange(0, 0);
-                } else if (e.key === 'ArrowRight') {
-                  const input = e.currentTarget;
-                  if (input.selectionStart === input.value.length && input.selectionEnd === input.value.length) {
-                    e.preventDefault();
-                    contextInputRef.current?.focus();
-                    contextInputRef.current?.setSelectionRange(0, 0);
-                  }
-                }
-              }}
-            />
-            <textarea
-              ref={contextInputRef}
-              className="composer-context-textarea"
-              value={draftContext}
-              placeholder="補充原因、對象、型號或期限，避免過幾天忘記..."
-              onChange={(e) => setDraftContext(e.target.value)}
-              onMouseDown={(e) => {
-                // 輸入框皆為空白時，點選內文自動導向標題輸入
-                if (!draftTitle.trim() && !draftContext.trim()) {
-                  e.preventDefault();
-                  titleInputRef.current?.focus();
-                }
-              }}
-              onFocus={() => {
-                if (!draftTitle.trim() && !draftContext.trim()) {
-                  titleInputRef.current?.focus();
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                  e.preventDefault();
-                  void handleSubmit();
-                } else if (e.key === 'Backspace') {
-                  const textarea = e.currentTarget;
-                  if (textarea.selectionStart === 0 && textarea.selectionEnd === 0) {
-                    e.preventDefault();
-                    titleInputRef.current?.focus();
-                    const len = titleInputRef.current?.value.length ?? 0;
-                    titleInputRef.current?.setSelectionRange(len, len);
-                  }
-                } else if (e.key === 'ArrowUp') {
-                  const textarea = e.currentTarget;
-                  const textBeforeCursor = textarea.value.slice(0, textarea.selectionStart);
-                  if (!textBeforeCursor.includes('\n')) {
-                    e.preventDefault();
-                    titleInputRef.current?.focus();
-                    const len = titleInputRef.current?.value.length ?? 0;
-                    titleInputRef.current?.setSelectionRange(len, len);
-                  }
-                } else if (e.key === 'ArrowLeft') {
-                  const textarea = e.currentTarget;
-                  if (textarea.selectionStart === 0 && textarea.selectionEnd === 0) {
-                    e.preventDefault();
-                    titleInputRef.current?.focus();
-                    const len = titleInputRef.current?.value.length ?? 0;
-                    titleInputRef.current?.setSelectionRange(len, len);
-                  }
-                }
-              }}
-              rows={3}
-            />
-
-            {liveDraftHashtags.length > 0 && (
-              <div className="composer-hashtag-preview">
-                {liveDraftHashtags.map((tag) => (
-                  <span key={tag} className="tag-pill composer-hashtag-pill">
-                    #{tag}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <button
-            type="button"
-            className={`voice-btn ${voice.isListening ? 'is-listening' : ''}`}
-            disabled={!voice.isSupported}
-            onClick={voice.toggle}
-            title={
-              voice.isSupported
-                ? voice.isListening
-                  ? '停止語音輸入'
-                  : '開始語音輸入 (zh-TW)'
-                : '此瀏覽器不支援 Web Speech API'
-            }
-            aria-label="語音輸入"
-          >
-            {voice.isListening ? <MicOff size={20} /> : <Mic size={20} />}
-          </button>
-        </div>
-
-        {(voice.isListening || rerecordVoice.isListening) && (
-          <div className="interim-banner">
-            <Mic size={14} />
-            <span>
-              {rerecordVoice.isListening
-                ? rerecordVoice.interimText
-                  ? `重錄這一段：${rerecordVoice.interimText}`
-                  : '正在重錄這一段… 請說出正確內容'
-                : voice.interimText
-                  ? `正在聆聽：${voice.interimText}`
-                  : '正在聆聽語音… 請直接說出待辦與背景脈絡'}
-            </span>
-          </div>
-        )}
-
-        {(voice.error || rerecordVoice.error) && (
-          <div className="interim-banner" style={{ marginTop: 8 }}>
-            <span>{voice.error || rerecordVoice.error}</span>
-          </div>
-        )}
-
-        {commandUndoNotice && (
-          <div
-            className="interim-banner"
-            style={{ marginTop: 8, justifyContent: 'space-between' }}
-            role="status"
-          >
-            <span>{commandUndoNotice.label}</span>
-            <button
-              type="button"
-              className="btn-secondary"
-              style={{ fontSize: '0.78rem', padding: '3px 8px' }}
-              onClick={handleApplyCommandUndo}
-            >
-              <RotateCcw size={12} />
-              <span>復原</span>
-            </button>
-          </div>
-        )}
-
-        <VoiceSegmentEditor
-          segments={voiceSegments}
-          rerecordingSegmentId={rerecordingSegmentId}
-          voiceCommandsEnabled={voiceCommandsEnabled}
-          onToggleVoiceCommands={setVoiceCommandsEnabled}
-          onSelectAlternative={handleSelectAlternative}
-          onEditSegmentText={handleEditSegmentText}
-          onRevertGlossary={handleRevertSegmentGlossary}
-          onLearnGlossary={handleLearnGlossary}
-          onRerecordSegment={handleRerecordSegment}
-          onDeleteSegment={handleDeleteSegment}
-          onUndoLastSegment={handleUndoSegment}
-          canUndo={segmentUndoStack.length > 0}
-        />
-
-        {templatePrompt && (
-          <div
-            className="interim-banner"
-            style={{
-              marginTop: 8,
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: 8,
-            }}
-            role="status"
-          >
-            <span style={{ fontSize: '0.84rem' }}>
-              已切換至「<strong>{templatePrompt.label}</strong>」，是否套用欄位範本？
-            </span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <button
-                type="button"
-                className="btn-secondary"
-                style={{ fontSize: '0.78rem', padding: '3px 8px' }}
-                onClick={handleAppendTemplate}
-              >
-                附加於後方
-              </button>
-              <button
-                type="button"
-                className="btn-secondary"
-                style={{ fontSize: '0.78rem', padding: '3px 8px' }}
-                onClick={handleReplaceTemplate}
-              >
-                覆蓋原內容
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                style={{ width: 22, height: 22 }}
-                onClick={() => setTemplatePrompt(null)}
-                aria-label="忽略提示"
-              >
-                <X size={13} />
-              </button>
-            </div>
-          </div>
-        )}
-
-        <div className="composer-footer">
-          <div className="composer-options">
-            <IconPickerPopover
-              value={selectedIcon}
-              onChange={handleSelectIcon}
-              onOpenTemplateModal={() => setTemplateModalOpen(true)}
-              triggerClassName="composer-icon-btn"
-              showLabelInTrigger
-              triggerLabel={
-                hasManualIcon
-                  ? `已手動指定圖示：${getNoteIconMeta(selectedIcon).label}`
-                  : '選擇便利貼圖示（智慧模式未手動選擇時將自動判斷）'
-              }
-            />
-
-            <div className="mode-switch" role="group" aria-label="語音與輸入整理模式">
-              <button
-                type="button"
-                className={`mode-switch-btn ${parseMode === 'normal' ? 'is-active' : ''}`}
-                onClick={() => setParseMode('normal')}
-                title="僅用本機規則純整理，不呼叫 AI、不自動判斷圖示"
-              >
-                一般整理
-              </button>
-              <button
-                type="button"
-                className={`mode-switch-btn ${parseMode === 'smart' ? 'is-active' : ''}`}
-                onClick={() => setParseMode('smart')}
-                title="AI 自動解析語意、拆卡並挑選適合的圖示"
-              >
-                <Sparkles size={13} />
-                <span>智慧解析</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="composer-submit-group">
-            {proofreadBackup ? (
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={handleRevertProofread}
-                title="還原至 AI 整理前的內容"
-              >
-                <RotateCcw size={14} />
-                <span>還原整理前</span>
-              </button>
-            ) : (
-              byok.config.enabled &&
-              !byok.isLocked &&
-              (draftTitle.trim() || draftContext.trim()) && (
-                <>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => void organizeDraftWithAi(false)}
-                    disabled={isOrganizingDraft || isProofreading}
-                    title="立即用 AI 分析內容，自動拆分為精簡標題與脈絡內文"
-                  >
-                    <Sparkles size={14} />
-                    <span>{isOrganizingDraft ? '分析中...' : 'AI 拆標題／內文'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => void handleProofreadDraft()}
-                    disabled={isProofreading || isOrganizingDraft}
-                    title="只修正台灣中文同音錯字與標點，不拆分卡片"
-                  >
-                    <Wand2 size={14} />
-                    <span>{isProofreading ? '校對中...' : 'AI 錯字校對'}</span>
-                  </button>
-                </>
-              )
-            )}
-            <span className="shortcut-hint">
-              {parseMode === 'smart' && !byok.config.enabled
-                ? '未設定 AI 金鑰，將自動降級本機整理'
-                : 'Enter 填寫脈絡・Ctrl+Enter 送出'}
-            </span>
-            <button
-              type="submit"
-              className="btn-primary"
-              disabled={(!draftTitle.trim() && !draftContext.trim()) || isOrganizingDraft}
-            >
-              <Plus size={16} />
-              <span>新增便利貼</span>
-            </button>
-          </div>
-        </div>
-      </form>
+      <NoteComposer
+        composer={composer}
+        byokEnabled={byok.config.enabled}
+        byokLocked={byok.isLocked}
+        onOpenTemplateModal={() => setTemplateModalOpen(true)}
+        onLearnGlossary={handleLearnGlossary}
+      />
 
       {aiNotice && (
         <div className="notice-banner">
@@ -1220,13 +434,7 @@ export function App() {
         onClose={() => setTemplateModalOpen(false)}
         onTemplatesUpdated={() => {
           setTemplateUpdateTick((t) => t + 1);
-          if (
-            hasManualIcon ||
-            (lastAutoSkeletonRef.current !== '' &&
-              draftContext === lastAutoSkeletonRef.current)
-          ) {
-            syncDraftContextWithIcon(selectedIcon);
-          }
+          composer.syncTemplateAfterModalUpdate();
         }}
       />
 
