@@ -1,3 +1,12 @@
+/**
+ * AI Prompt 撰寫規範
+ *
+ * 1. 中性客觀：僅使用規格陳述句，不使用角色設定語氣、禮貌請求詞或情緒／強調修飾詞。
+ * 2. 禁止舉例：不提供具體詞彙、句型或輸入輸出範例，避免模型過度錨定特定內容。
+ * 3. 明確定義規格：清楚界定輸入特性、處理邊界、欄位型別與長度／預設值條件。
+ * 4. 嚴格輸出格式：直接定義 JSON Schema 與禁止輸出額外文字（含 Markdown 標記）的限制。
+ */
+
 import type {
   ByokConfig,
   ByokProvider,
@@ -180,8 +189,8 @@ export function buildSystemPrompt(): string {
   for (const [id, config] of Object.entries(templates)) {
     if (id === 'sticky-note') continue;
     if (config?.enabled && config.fields.length > 0) {
-      const fieldDesc = config.fields.map((f) => `${f}：...`).join(' / ');
-      rulesWithFields.push(`- 若 icon 為 "${id}"，contextNote 請整理為：${fieldDesc}`);
+      const fieldDesc = config.fields.map((f) => `${f}：string`).join(' / ');
+      rulesWithFields.push(`- icon 為 "${id}" 時，contextNote 欄位格式：${fieldDesc}`);
     }
   }
 
@@ -191,16 +200,16 @@ export function buildSystemPrompt(): string {
       : '';
 
   return [
-    '你是台灣繁體中文待辦事項整理助手，請將使用者的輸入整理為結構化待辦清單。',
-    '輸入內容可能來自台灣中文語音辨識，請依上下文自動修正明顯同音錯字與語助詞（如「那個、就是、然後」），但勿擅自改變專有名詞或原本的行動原意。',
-    '拆分原則（非常重要）：',
-    '1. title：精簡的核心行動標題（建議 4～16 字，例如「買全脂鮮奶」、「週五前寄出報價單」），只保留主要動作與核心對象，不要把整段話塞進標題。',
-    '2. contextNote：將原因、背景、對象細節、時間期限、地點、數量、型號或補充說明拆出並整理在此欄位；若確實沒有額外細節則留空字串 ""。',
-    '3. 若輸入包含多個各自獨立的待辦事項，才拆成多筆 items；單一待辦（即使內容較長）請保持為 1 筆並妥善拆分 title 與 contextNote。',
-    '4. tags：提取關鍵時間或情境標籤（含使用者輸入中的 #標籤，不含 # 符號）。',
-    '只輸出合法 JSON，不要加任何解釋或 Markdown 標記，格式為：',
-    '{"items":[{"title":"精簡行動標題","contextNote":"脈絡備註細節","tags":["標籤"],"icon":"圖示ID"}]}',
-    `icon 請從以下 ID 擇一：${ICON_GUIDE}。`,
+    '任務：將輸入文字轉換為台灣繁體中文結構化待辦資料。',
+    '輸入處理：輸入可能來自台灣中文語音辨識；依上下文修正同音錯字並移除語助詞，保留專有名詞與原始行動語意。',
+    '欄位與拆分規格：',
+    '1. items：待辦項目陣列。僅當輸入包含多個獨立待辦事項時拆分為多筆；單一待辦維持 1 筆。',
+    '2. title：字串，核心行動標題，僅保留主要動作與核心對象，建議 4 至 16 字。',
+    '3. contextNote：字串，包含原因、背景、對象細節、時間期限、地點、數量、規格型號與補充說明；無額外資訊時為空字串 ""。',
+    '4. tags：字串陣列，擷取關鍵時間與情境標籤；輸入包含 #標籤 時移除 # 符號後納入。',
+    `5. icon：字串，值必須為以下 ID 之一：${ICON_GUIDE}。`,
+    '輸出格式：僅輸出合法 JSON 物件，不含 Markdown 標記或額外說明文字：',
+    '{"items":[{"title":"string","contextNote":"string","tags":["string"],"icon":"string"}]}',
     fieldInstructions,
   ]
     .filter(Boolean)
@@ -386,10 +395,9 @@ export async function proofreadTranscriptWithByok(
   config: ByokConfig
 ): Promise<{ title: string; contextNote: string }> {
   const systemPrompt = [
-    '你是台灣繁體中文語音逐字稿校對助手。',
-    '使用者透過語音輸入待辦標題與脈絡備註，可能含有同音錯字、漏字或標點混亂。',
-    '請依上下文僅做錯字修正與標點順稿，保持原意、語氣與 #標籤 不變，不要拆成多筆，也不要憑空新增內容。',
-    '只輸出合法 JSON：{"title":"修正後標題","contextNote":"修正後備註"}',
+    '任務：台灣繁體中文語音逐字稿校對。',
+    '處理規格：針對輸入 JSON 的 title 與 contextNote，依上下文修正同音錯字、漏字與標點符號；維持單筆結構、原始語意、語氣與 #標籤 不變，不拆分項目且不增補未提及內容。',
+    '輸出格式：僅輸出合法 JSON 物件，不含 Markdown 標記或額外說明文字：{"title":"string","contextNote":"string"}',
   ].join('\n');
 
   const userPrompt = JSON.stringify({
@@ -427,12 +435,11 @@ export async function editTodoWithVoice(
   config: ByokConfig
 ): Promise<VoiceEditSuggestion> {
   const systemPrompt = [
-    '你是繁體中文待辦便利貼的語音編輯助手。',
-    '請根據使用者的「語音修改指令」更新現有待辦事項（只修改指令要求調整的部分，未提及的欄位請保持原樣）。',
-    '注意語音指令本身也可能有台灣中文同音錯字，請先依上下文理解原意再套用修改。',
-    `icon 請從以下 ID 擇一（若無須變更請保留原值）：${ICON_GUIDE}。`,
-    '只輸出合法 JSON：',
-    '{"title":"更新後標題","contextNote":"更新後脈絡備註","tags":["標籤"],"icon":"圖示ID","summary":"一句話說明本次改動"}',
+    '任務：繁體中文待辦資料更新。',
+    '處理規格：依據輸入中的 voiceInstruction 更新 currentTodo。voiceInstruction 可能包含台灣中文同音錯字，需依上下文還原語意後套用變更；僅更新指令指定之欄位，未提及欄位維持原值。',
+    `欄位規格：icon 必須為以下 ID 之一（無變更需求時維持原值）：${ICON_GUIDE}；summary 為一句話描述本次欄位變更內容。`,
+    '輸出格式：僅輸出合法 JSON 物件，不含 Markdown 標記或額外說明文字：',
+    '{"title":"string","contextNote":"string","tags":["string"],"icon":"string","summary":"string"}',
   ].join('\n');
 
   const userPrompt = JSON.stringify({
