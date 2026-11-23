@@ -96,6 +96,7 @@ function formatRelativeDate(iso: string): string {
 interface SortableNoteCardProps {
   todo: Todo;
   canReorder?: boolean;
+  isAiPending?: boolean;
   glossary: GlossaryEntry[];
   byokConfig: ByokConfig;
   byokLocked: boolean;
@@ -110,6 +111,7 @@ interface SortableNoteCardProps {
 function SortableNoteCard({
   todo,
   canReorder = true,
+  isAiPending = false,
   glossary,
   byokConfig,
   byokLocked,
@@ -416,8 +418,14 @@ function SortableNoteCard({
             <div className="note-title">{todo.title}</div>
           </div>
 
-          {(todo.contextNote || todo.tags.length > 0 || todo.transcript) && (
+          {(todo.contextNote || todo.tags.length > 0 || todo.transcript || isAiPending) && (
             <div className="note-meta-row">
+              {isAiPending && (
+                <span className="ai-pending-badge">
+                  <Sparkles size={11} />
+                  AI 整理中…
+                </span>
+              )}
               {todo.tags.map((tag) => (
                 <span key={tag} className="tag-pill">
                   {tag}
@@ -825,6 +833,7 @@ function SortableNoteCard({
 export function App() {
   const {
     todos,
+    aiPendingIds,
     user,
     authLoading,
     syncStatus,
@@ -849,7 +858,6 @@ export function App() {
   const [selectedIcon, setSelectedIcon] = useState<NoteIconId>('sticky-note');
   const [hasManualIcon, setHasManualIcon] = useState(false);
   const [parseMode, setParseMode] = useState<InputParseMode>('smart');
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [usedVoiceInDraft, setUsedVoiceInDraft] = useState(false);
 
   // 即時擷取輸入框中的 #標籤 以進行視覺渲染
@@ -1185,42 +1193,38 @@ export function App() {
 
   const hasSeedTodos = useMemo(() => todos.some(isSeedTodo), [todos]);
 
-  const handleSubmit = async (e?: React.FormEvent) => {
+  const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
     const rawInput = [draftTitle.trim(), draftContext.trim()].filter(Boolean).join('\n');
-    if (!rawInput || isSubmitting) return;
+    if (!rawInput) return;
     if (voice.isListening) {
       voice.stop();
     }
-    setIsSubmitting(true);
-    try {
-      const res = await addTodo(rawInput, {
-        icon: selectedIcon,
-        mode: parseMode,
-        respectManualIcon: hasManualIcon,
-        isVoice: usedVoiceInDraft,
-        byokConfig: byok.config,
-      });
-      if (res.ok) {
-        setDraftTitle('');
-        setDraftContext('');
-        setVoiceSegments([]);
-        setSegmentUndoStack([]);
-        setProofreadBackup(null);
-        setCommandUndoNotice(null);
-        lastAutoSkeletonRef.current = '';
-        setTemplatePrompt(null);
-        setUsedVoiceInDraft(false);
-        setSelectedIcon('sticky-note');
-        setHasManualIcon(false);
-        if (res.fallbackNotice) {
-          showToast(res.fallbackNotice, 'error');
-        } else {
-          setAiNotice(null);
-        }
+    const res = addTodo(rawInput, {
+      icon: selectedIcon,
+      mode: parseMode,
+      respectManualIcon: hasManualIcon,
+      isVoice: usedVoiceInDraft,
+      byokConfig: byok.config,
+      onFallbackNotice: (notice) => showToast(notice, 'error'),
+    });
+    if (res.ok) {
+      setDraftTitle('');
+      setDraftContext('');
+      setVoiceSegments([]);
+      setSegmentUndoStack([]);
+      setProofreadBackup(null);
+      setCommandUndoNotice(null);
+      lastAutoSkeletonRef.current = '';
+      setTemplatePrompt(null);
+      setUsedVoiceInDraft(false);
+      setSelectedIcon('sticky-note');
+      setHasManualIcon(false);
+      if (res.fallbackNotice) {
+        showToast(res.fallbackNotice, 'error');
+      } else {
+        setAiNotice(null);
       }
-    } finally {
-      setIsSubmitting(false);
     }
   };
 
@@ -1816,10 +1820,10 @@ export function App() {
             <button
               type="submit"
               className="btn-primary"
-              disabled={(!draftTitle.trim() && !draftContext.trim()) || isSubmitting || isOrganizingDraft}
+              disabled={(!draftTitle.trim() && !draftContext.trim()) || isOrganizingDraft}
             >
               <Plus size={16} />
-              <span>{isSubmitting ? '解析中...' : '新增便利貼'}</span>
+              <span>新增便利貼</span>
             </button>
           </div>
         </div>
@@ -1938,6 +1942,7 @@ export function App() {
                   key={todo.id}
                   todo={todo}
                   canReorder={isReorderEnabled}
+                  isAiPending={aiPendingIds.includes(todo.id)}
                   glossary={glossary}
                   byokConfig={byok.config}
                   byokLocked={byok.isLocked}

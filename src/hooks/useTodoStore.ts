@@ -97,6 +97,7 @@ function loadLocalTodos(): Todo[] {
 
 export function useTodoStore() {
   const [todos, setTodos] = useState<Todo[]>(loadLocalTodos);
+  const [aiPendingIds, setAiPendingIds] = useState<string[]>([]);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>({
@@ -108,8 +109,12 @@ export function useTodoStore() {
 
   const todosRef = useRef(todos);
   todosRef.current = todos;
+  const aiPendingIdsRef = useRef(aiPendingIds);
+  aiPendingIdsRef.current = aiPendingIds;
   const userRef = useRef(user);
   userRef.current = user;
+  // 記錄在 AI 背景整理期間已被使用者手動編輯的卡片 ID，避免背景結果覆寫使用者編輯
+  const editedWhilePendingRef = useRef<Set<string>>(new Set());
 
   // 每次變動即寫入本機儲存 (Local-first)
   useEffect(() => {
@@ -268,8 +273,31 @@ export function useTodoStore() {
     setSyncStatus({ mode: 'local', syncing: false, lastSyncedAt: null, error: null });
   }, []);
 
+  const syncCreatedTodosToCloud = useCallback(async (items: Todo[]) => {
+    if (!userRef.current || items.length === 0) return;
+    try {
+      await Promise.all(
+        items.map((newTodo) =>
+          fetch('/api/todos', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify(newTodo),
+          })
+        )
+      );
+      setSyncStatus((prev) => ({
+        ...prev,
+        lastSyncedAt: new Date().toISOString(),
+        error: null,
+      }));
+    } catch {
+      setSyncStatus((prev) => ({ ...prev, error: '已存於本機，雲端同步稍後重試' }));
+    }
+  }, []);
+
   const addTodo = useCallback(
-    async (
+    (
       rawInput: string,
       options: {
         icon?: NoteIconId;
@@ -277,6 +305,7 @@ export function useTodoStore() {
         respectManualIcon?: boolean;
         isVoice?: boolean;
         byokConfig?: ByokConfig;
+        onFallbackNotice?: (notice: string) => void;
       } = {}
     ) => {
       const trimmed = rawInput.trim();
@@ -288,75 +317,115 @@ export function useTodoStore() {
         respectManualIcon = false,
         isVoice = false,
         byokConfig,
+        onFallbackNotice,
       } = options;
 
-      // 一般模式：僅用本機規則純整理；智慧模式：先以本機規則作為降級備案，再呼叫 BYOK AI
+      // 樂觀更新：立即以本機規則建立卡片並插入清單，不阻塞輸入流暢度
       const fallbackParsed = parseVoiceOrTextNote(trimmed, isVoice);
-      let parsedList: ParsedNoteInput[] = [fallbackParsed];
-      let fallbackNotice: string | undefined = undefined;
-
-      if (mode === 'smart' && byokConfig?.enabled) {
-        if (!byokConfig.apiKey.trim() && byokConfig.provider !== 'ollama') {
-          fallbackNotice = 'AI 金鑰尚未解鎖或未填寫，已改用本機規則整理。';
-        } else {
-          try {
-            const byokResults = await parseNoteWithByok(trimmed, byokConfig);
-            if (byokResults.length > 0) {
-              parsedList = byokResults;
-            } else {
-              fallbackNotice = 'AI 未回傳有效整理結果，已改用本機規則整理。';
-            }
-          } catch (err) {
-            const reason = err instanceof Error ? err.message : '連線異常';
-            fallbackNotice = `AI 智慧分析失敗（${reason}），已改用本機規則整理。`;
-          }
-        }
-      }
-
       const now = new Date().toISOString();
-      const newTodos: Todo[] = parsedList.map((item, idx) => ({
-        id: crypto.randomUUID(),
-        title: item.title,
-        contextNote: item.contextNote,
-        transcript: item.transcript,
-        tags: item.tags,
-        icon: respectManualIcon ? icon : (item.icon ?? icon),
+      const optimisticId = crypto.randomUUID();
+      const optimisticTodo: Todo = {
+        id: optimisticId,
+        title: fallbackParsed.title,
+        contextNote: fallbackParsed.contextNote,
+        transcript: fallbackParsed.transcript,
+        tags: fallbackParsed.tags,
+        icon: respectManualIcon ? icon : (fallbackParsed.icon ?? icon),
         completed: false,
-        order: idx,
+        order: 0,
         createdAt: now,
         updatedAt: now,
-      }));
+      };
 
       setTodos((prev) => [
-        ...newTodos,
-        ...prev.map((item, idx) => ({ ...item, order: idx + newTodos.length })),
+        optimisticTodo,
+        ...prev.map((item, idx) => ({ ...item, order: idx + 1 })),
       ]);
 
-      if (userRef.current) {
-        try {
-          await Promise.all(
-            newTodos.map((newTodo) =>
-              fetch('/api/todos', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                credentials: 'include',
-                body: JSON.stringify(newTodo),
-              })
-            )
-          );
-          setSyncStatus((prev) => ({
-            ...prev,
-            lastSyncedAt: new Date().toISOString(),
-            error: null,
-          }));
-        } catch {
-          setSyncStatus((prev) => ({ ...prev, error: '已存於本機，雲端同步稍後重試' }));
-        }
+      const shouldRunByok = mode === 'smart' && byokConfig?.enabled;
+      let fallbackNotice: string | undefined = undefined;
+
+      if (shouldRunByok && !byokConfig.apiKey.trim() && byokConfig.provider !== 'ollama') {
+        fallbackNotice = 'AI 金鑰尚未解鎖或未填寫，已改用本機規則整理。';
       }
 
-      return { ok: true, fallbackNotice };
+      if (!shouldRunByok || fallbackNotice) {
+        void syncCreatedTodosToCloud([optimisticTodo]);
+        return { ok: true, fallbackNotice };
+      }
+
+      // 智慧模式：於背景執行 BYOK AI 解析，完成後無縫更新或拆分為多張卡片
+      setAiPendingIds((prev) => [...prev, optimisticId]);
+
+      void (async () => {
+        let parsedList: ParsedNoteInput[] | null = null;
+        let bgFallbackNotice: string | undefined = undefined;
+
+        try {
+          const byokResults = await parseNoteWithByok(trimmed, byokConfig);
+          if (byokResults.length > 0) {
+            parsedList = byokResults;
+          } else {
+            bgFallbackNotice = 'AI 未回傳有效整理結果，已改用本機規則整理。';
+          }
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : '連線異常';
+          bgFallbackNotice = `AI 智慧分析失敗（${reason}），已改用本機規則整理。`;
+        } finally {
+          setAiPendingIds((prev) => prev.filter((id) => id !== optimisticId));
+        }
+
+        const existingIndex = todosRef.current.findIndex((t) => t.id === optimisticId);
+        if (existingIndex === -1) {
+          // 卡片已在背景解析期間被使用者刪除，略過更新與雲端建立
+          editedWhilePendingRef.current.delete(optimisticId);
+          return;
+        }
+
+        const wasEdited = editedWhilePendingRef.current.has(optimisticId);
+        editedWhilePendingRef.current.delete(optimisticId);
+
+        const currentCard = todosRef.current[existingIndex];
+
+        if (!parsedList || wasEdited) {
+          if (bgFallbackNotice) {
+            onFallbackNotice?.(bgFallbackNotice);
+          }
+          void syncCreatedTodosToCloud([currentCard]);
+          return;
+        }
+
+        const finishedAt = new Date().toISOString();
+        const aiTodos: Todo[] = parsedList.map((item, idx) => ({
+          id: idx === 0 ? optimisticId : crypto.randomUUID(),
+          title: item.title,
+          contextNote: item.contextNote,
+          transcript: item.transcript,
+          tags: item.tags,
+          icon: respectManualIcon ? currentCard.icon : (item.icon ?? icon),
+          completed: idx === 0 ? currentCard.completed : false,
+          order: existingIndex + idx,
+          createdAt: idx === 0 ? currentCard.createdAt : finishedAt,
+          updatedAt: finishedAt,
+        }));
+
+        setTodos((prev) => {
+          const idx = prev.findIndex((t) => t.id === optimisticId);
+          if (idx === -1) return prev;
+          const next = [
+            ...prev.slice(0, idx),
+            ...aiTodos,
+            ...prev.slice(idx + 1),
+          ];
+          return next.map((item, orderIdx) => ({ ...item, order: orderIdx }));
+        });
+
+        void syncCreatedTodosToCloud(aiTodos);
+      })();
+
+      return { ok: true };
     },
-    []
+    [syncCreatedTodosToCloud]
   );
 
   const updateTodo = useCallback(
@@ -364,6 +433,9 @@ export function useTodoStore() {
       id: string,
       patch: Partial<Pick<Todo, 'title' | 'contextNote' | 'tags' | 'icon' | 'completed'>>
     ) => {
+      if (aiPendingIdsRef.current.includes(id)) {
+        editedWhilePendingRef.current.add(id);
+      }
       const now = new Date().toISOString();
       setTodos((prev) =>
         prev.map((item) =>
@@ -521,6 +593,7 @@ export function useTodoStore() {
 
   return {
     todos,
+    aiPendingIds,
     user,
     authLoading,
     syncStatus,

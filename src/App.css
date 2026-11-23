@@ -827,6 +827,30 @@
   font-weight: 500;
 }
 
+.ai-pending-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(217, 119, 6, 0.25);
+  background: rgba(254, 243, 199, 0.65);
+  color: #b45309;
+  font-size: 0.72rem;
+  font-weight: 500;
+  animation: aiPendingPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes aiPendingPulse {
+  0%,
+  100% {
+    opacity: 0.75;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
 .note-actions {
   display: flex;
   align-items: center;
