@@ -68,6 +68,9 @@ export function NoteComposer({
     handleReplaceTemplate,
   } = composer;
 
+  const isSmartAiReady = parseMode === 'smart' && byokEnabled && !byokLocked;
+  const isSmartAiLocked = parseMode === 'smart' && byokEnabled && byokLocked;
+
   return (
     <form
       className={`composer-card ${voice.isListening ? 'is-listening' : ''}`}
@@ -183,8 +186,12 @@ export function NoteComposer({
           title={
             voice.isSupported
               ? voice.isListening
-                ? '停止語音輸入'
-                : '開始語音輸入 (zh-TW)'
+                ? isSmartAiReady
+                  ? '停止語音輸入並由 AI 自動整理'
+                  : '停止語音輸入'
+                : isSmartAiReady
+                  ? '開始語音輸入 (zh-TW)（停止後自動以 AI 整理）'
+                  : '開始語音輸入 (zh-TW)'
               : '此瀏覽器不支援 Web Speech API'
           }
           aria-label="語音輸入"
@@ -203,8 +210,19 @@ export function NoteComposer({
                 : '正在重錄這一段… 請說出正確內容'
               : voice.interimText
                 ? `正在聆聽：${voice.interimText}`
-                : '正在聆聽語音… 請直接說出待辦與背景脈絡'}
+                : isSmartAiReady
+                  ? '正在聆聽語音… 講完後點擊右側停止鍵（或說「停止錄音」），AI 將自動整理標題與內文'
+                  : isSmartAiLocked
+                    ? '正在聆聽語音… AI 金鑰已鎖定，停止後僅會寫入文字（請先解鎖以啟用自動整理）'
+                    : '正在聆聽語音… 請直接說出待辦與背景脈絡'}
           </span>
+        </div>
+      )}
+
+      {isOrganizingDraft && (
+        <div className="interim-banner" role="status">
+          <Sparkles size={14} />
+          <span>AI 正在分析語音內容並整理標題與內文…</span>
         </div>
       )}
 
