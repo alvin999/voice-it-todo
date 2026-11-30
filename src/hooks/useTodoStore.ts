@@ -264,10 +264,20 @@ export function useTodoStore() {
 
   const logout = useCallback(async () => {
     try {
-      await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+      });
     } catch {
       // 忽略登出請求錯誤
     }
+    try {
+      localStorage.removeItem(STORAGE_TODOS_KEY);
+    } catch {
+      // 忽略瀏覽器隱私模式儲存限制
+    }
+    setTodos([]);
     setUser(null);
     userRef.current = null;
     setSyncStatus({ mode: 'local', syncing: false, lastSyncedAt: null, error: null });

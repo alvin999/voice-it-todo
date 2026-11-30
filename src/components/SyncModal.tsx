@@ -64,10 +64,11 @@ export function SyncModal({
                 border: '1px solid var(--border-soft, rgba(0, 0, 0, 0.08))',
               }}
             >
-              {user.avatarUrl && (
+              {user.avatarUrl && user.avatarUrl.startsWith('https://') && (
                 <img
                   src={user.avatarUrl}
                   alt={user.name}
+                  referrerPolicy="no-referrer"
                   style={{ width: 40, height: 40, borderRadius: '50%', objectFit: 'cover' }}
                 />
               )}

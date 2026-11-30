@@ -1,8 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 
-// 引用 worker 中的 sharp 模組
-const sharp = require('../worker/node_modules/sharp');
+const sharp = require('sharp');
 
 const SVG_SOURCE = path.resolve(__dirname, '../public/app-icon.svg');
 const PUBLIC_DIR = path.resolve(__dirname, '../public');

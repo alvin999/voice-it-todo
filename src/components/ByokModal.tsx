@@ -4,8 +4,10 @@ import type { ByokConfig, ByokProvider, KeyStorageMode } from '../types';
 import {
   fetchAvailableModels,
   PROVIDER_PRESETS,
+  resolveSafeBaseUrl,
   type DetectedModel,
 } from '../utils/byokAi';
+import { MIN_KEY_PASSWORD_LENGTH } from '../utils/keyCrypto';
 
 interface ByokModalProps {
   open: boolean;
@@ -170,6 +172,11 @@ export function ByokModal({
 
   const handleSave = async () => {
     setFormError(null);
+    const safeBase = resolveSafeBaseUrl(draft.provider, draft.baseUrl);
+    if (!safeBase.valid) {
+      setFormError(`不允許的 ${preset.label} Base URL，請使用官方 HTTPS 端點或本機 Ollama`);
+      return;
+    }
     if (draft.enabled && !draft.model.trim()) {
       setFormError(
         preset.requiresKey
@@ -182,9 +189,9 @@ export function ByokModal({
       draft.storageMode === 'password' &&
       preset.requiresKey &&
       draft.apiKey.trim() &&
-      !password.trim()
+      password.trim().length < MIN_KEY_PASSWORD_LENGTH
     ) {
-      setFormError('選擇「密碼加密」時請設定解密密碼');
+      setFormError(`選擇「密碼加密」時請設定至少 ${MIN_KEY_PASSWORD_LENGTH} 字元的解密密碼`);
       return;
     }
 
@@ -446,7 +453,8 @@ export function ByokModal({
                       style={{ width: '100%' }}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="輸入用於加密 API Key 的密碼"
+                      minLength={MIN_KEY_PASSWORD_LENGTH}
+                      placeholder={`至少 ${MIN_KEY_PASSWORD_LENGTH} 字元（閒置 15 分鐘自動鎖定）`}
                     />
                   </div>
                 )}

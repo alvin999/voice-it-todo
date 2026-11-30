@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ByokConfig } from '../types';
-import { PROVIDER_PRESETS } from '../utils/byokAi';
+import { PROVIDER_PRESETS, resolveSafeBaseUrl } from '../utils/byokAi';
 import {
   sealApiKey,
   unsealApiKey,
@@ -9,6 +9,7 @@ import {
 
 const STORAGE_META_KEY = 'postittodo_byok_meta_v1';
 const STORAGE_SECRET_KEY = 'postittodo_byok_secret_v1';
+const IDLE_LOCK_TIMEOUT_MS = 15 * 60 * 1000; // 15 分鐘閒置自動鎖定
 
 const DEFAULT_CONFIG: ByokConfig = {
   enabled: false,
@@ -43,12 +44,15 @@ function loadMeta(): Omit<ByokConfig, 'apiKey'> {
       parsed.provider && parsed.provider in PROVIDER_PRESETS
         ? parsed.provider
         : 'gemini';
-    const preset = PROVIDER_PRESETS[provider];
+    const safeBase = resolveSafeBaseUrl(
+      provider,
+      typeof parsed.baseUrl === 'string' ? parsed.baseUrl : undefined
+    );
     return {
       enabled: Boolean(parsed.enabled),
       provider,
       model: typeof parsed.model === 'string' ? parsed.model : '',
-      baseUrl: parsed.baseUrl || preset.defaultBaseUrl,
+      baseUrl: safeBase.url,
       storageMode: parsed.storageMode ?? 'transparent',
     };
   } catch {
@@ -112,17 +116,22 @@ export function useByokConfig() {
   const saveConfig = useCallback(
     async (next: ByokConfig, password?: string) => {
       setCryptoError(null);
-      const { apiKey, ...meta } = next;
+      const safeBase = resolveSafeBaseUrl(next.provider, next.baseUrl);
+      if (!safeBase.valid) {
+        throw new Error(`不允許的 ${PROVIDER_PRESETS[next.provider].label} API Base URL`);
+      }
+      const sanitizedNext: ByokConfig = { ...next, baseUrl: safeBase.url };
+      const { apiKey, ...meta } = sanitizedNext;
       localStorage.setItem(STORAGE_META_KEY, JSON.stringify(meta));
 
       if (apiKey.trim()) {
-        const envelope = await sealApiKey(apiKey, next.storageMode, password);
+        const envelope = await sealApiKey(apiKey, sanitizedNext.storageMode, password);
         localStorage.setItem(STORAGE_SECRET_KEY, JSON.stringify(envelope));
       } else {
         localStorage.removeItem(STORAGE_SECRET_KEY);
       }
 
-      setConfig(next);
+      setConfig(sanitizedNext);
       setIsLocked(false);
     },
     []
@@ -135,6 +144,36 @@ export function useByokConfig() {
       setIsLocked(true);
     }
   }, []);
+
+  // 密碼模式已解鎖時，閒置超過 15 分鐘自動鎖定並清除記憶體中的金鑰
+  useEffect(() => {
+    if (config.storageMode !== 'password' || isLocked || !config.apiKey) {
+      return;
+    }
+
+    let timer = window.setTimeout(() => {
+      lockSession();
+    }, IDLE_LOCK_TIMEOUT_MS);
+
+    const resetTimer = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        lockSession();
+      }, IDLE_LOCK_TIMEOUT_MS);
+    };
+
+    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'scroll'];
+    for (const ev of events) {
+      window.addEventListener(ev, resetTimer, { passive: true });
+    }
+
+    return () => {
+      window.clearTimeout(timer);
+      for (const ev of events) {
+        window.removeEventListener(ev, resetTimer);
+      }
+    };
+  }, [config.storageMode, config.apiKey, isLocked, lockSession]);
 
   const clearApiKey = useCallback(() => {
     localStorage.removeItem(STORAGE_SECRET_KEY);

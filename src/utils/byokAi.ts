@@ -67,6 +67,54 @@ export const PROVIDER_PRESETS: Record<ByokProvider, ProviderPreset> = {
   },
 };
 
+const MAX_AI_ITEMS = 20;
+const MAX_AI_TITLE_LENGTH = 120;
+const MAX_AI_CONTEXT_LENGTH = 2000;
+const MAX_AI_TAGS_COUNT = 6;
+const MAX_AI_TAG_LENGTH = 30;
+const MAX_AI_SUMMARY_LENGTH = 160;
+const MAX_PROMPT_FIELD_LENGTH = 24;
+
+function truncateText(value: string, maxLength: number): string {
+  return value.length > maxLength ? value.slice(0, maxLength).trim() : value;
+}
+
+/**
+ * 驗證並正規化供應商 Base URL，防止 localStorage 遭竄改後將 API Key 導向惡意伺服器。
+ */
+export function resolveSafeBaseUrl(
+  provider: ByokProvider,
+  rawBaseUrl?: string
+): { url: string; valid: boolean } {
+  const preset = PROVIDER_PRESETS[provider];
+  const candidate = (rawBaseUrl ?? '').trim();
+  if (!candidate) {
+    return { url: preset.defaultBaseUrl, valid: true };
+  }
+
+  try {
+    const parsed = new URL(candidate);
+    const defaultOrigin = new URL(preset.defaultBaseUrl).origin;
+
+    if (provider === 'ollama') {
+      const isLocalHttp =
+        parsed.protocol === 'http:' &&
+        (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+      if (isLocalHttp || parsed.protocol === 'https:') {
+        return { url: candidate.replace(/\/+$/, ''), valid: true };
+      }
+      return { url: preset.defaultBaseUrl, valid: false };
+    }
+
+    if (parsed.protocol === 'https:' && parsed.origin === defaultOrigin) {
+      return { url: candidate.replace(/\/+$/, ''), valid: true };
+    }
+    return { url: preset.defaultBaseUrl, valid: false };
+  } catch {
+    return { url: preset.defaultBaseUrl, valid: false };
+  }
+}
+
 export async function fetchAvailableModels(params: {
   provider: ByokProvider;
   baseUrl: string;
@@ -81,11 +129,19 @@ export async function fetchAvailableModels(params: {
     return [];
   }
 
-  const cleanBaseUrl = (baseUrl || preset.defaultBaseUrl).replace(/\/+$/, '');
+  const { url: cleanBaseUrl, valid } = resolveSafeBaseUrl(provider, baseUrl);
+  if (!valid) {
+    throw new Error(`不允許的 ${preset.label} API Base URL`);
+  }
 
   if (provider === 'gemini') {
-    const url = `${cleanBaseUrl}/models?key=${encodeURIComponent(trimmedKey)}`;
-    const res = await fetch(url, { method: 'GET', signal });
+    const res = await fetch(`${cleanBaseUrl}/models`, {
+      method: 'GET',
+      signal,
+      headers: {
+        'x-goog-api-key': trimmedKey,
+      },
+    });
     if (!res.ok) {
       throw new Error(`無法取得 Gemini 模型清單 (${res.status})`);
     }
@@ -182,14 +238,26 @@ export async function fetchAvailableModels(params: {
 
 const ICON_GUIDE = NOTE_ICON_META.map((item) => `${item.id}(${item.hint})`).join('、');
 
+function sanitizePromptFieldName(raw: string): string {
+  return raw
+    .replace(/[\r\n\t`"'{}[\]\\<>]/g, '')
+    .trim()
+    .slice(0, MAX_PROMPT_FIELD_LENGTH);
+}
+
 export function buildSystemPrompt(): string {
   const templates = loadIconTemplates();
   const rulesWithFields: string[] = [];
 
   for (const [id, config] of Object.entries(templates)) {
-    if (id === 'sticky-note') continue;
-    if (config?.enabled && config.fields.length > 0) {
-      const fieldDesc = config.fields.map((f) => `${f}：string`).join(' / ');
+    if (id === 'sticky-note' || !isNoteIconId(id)) continue;
+    if (config?.enabled && Array.isArray(config.fields) && config.fields.length > 0) {
+      const safeFields = config.fields
+        .map((f) => sanitizePromptFieldName(String(f)))
+        .filter(Boolean)
+        .slice(0, 6);
+      if (safeFields.length === 0) continue;
+      const fieldDesc = safeFields.map((f) => `${f}：string`).join(' / ');
       rulesWithFields.push(`- icon 為 "${id}" 時，contextNote 欄位格式：${fieldDesc}`);
     }
   }
@@ -223,19 +291,30 @@ interface RawAiItem {
   icon?: unknown;
 }
 
+function normalizeAiTags(rawTags: unknown): string[] {
+  if (!Array.isArray(rawTags)) return [];
+  return rawTags
+    .map((t) => truncateText(String(t).trim(), MAX_AI_TAG_LENGTH))
+    .filter(Boolean)
+    .slice(0, MAX_AI_TAGS_COUNT);
+}
+
 function normalizeAiItem(item: RawAiItem, rawText: string): ParsedNoteInput | null {
   if (typeof item.title !== 'string' || !item.title.trim()) {
     return null;
   }
   const icon = isNoteIconId(item.icon) ? item.icon : undefined;
+  const title = truncateText(item.title.trim(), MAX_AI_TITLE_LENGTH);
+  const contextNote =
+    typeof item.contextNote === 'string'
+      ? truncateText(item.contextNote.trim(), MAX_AI_CONTEXT_LENGTH)
+      : '';
 
   return {
-    title: item.title.trim(),
-    contextNote: typeof item.contextNote === 'string' ? item.contextNote.trim() : '',
+    title,
+    contextNote,
     transcript: rawText,
-    tags: Array.isArray(item.tags)
-      ? item.tags.map((t) => String(t).trim()).filter(Boolean)
-      : [],
+    tags: normalizeAiTags(item.tags),
     icon,
   };
 }
@@ -251,6 +330,7 @@ function extractParsedItems(text: string, rawText: string): ParsedNoteInput[] {
     const parsed = JSON.parse(match[0]) as RawAiItem & { items?: RawAiItem[] };
     const candidates = Array.isArray(parsed.items) ? parsed.items : [parsed];
     return candidates
+      .slice(0, MAX_AI_ITEMS)
       .map((item) => normalizeAiItem(item, rawText))
       .filter((item): item is ParsedNoteInput => item !== null);
   } catch {
@@ -272,7 +352,10 @@ async function callByokLlm(
     throw new Error(`請先填寫 ${preset.label} API 金鑰`);
   }
 
-  const baseUrl = (config.baseUrl || preset.defaultBaseUrl).replace(/\/+$/, '');
+  const { url: baseUrl, valid } = resolveSafeBaseUrl(config.provider, config.baseUrl);
+  if (!valid) {
+    throw new Error(`不允許的 ${preset.label} API Base URL`);
+  }
   const model = config.model.trim();
   if (!model) {
     throw new Error('請先選擇或輸入 AI 模型名稱');
@@ -282,9 +365,7 @@ async function callByokLlm(
   const maxTokens = options.maxTokens ?? 1536;
 
   if (config.provider === 'gemini') {
-    const url = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(
-      config.apiKey.trim()
-    )}`;
+    const url = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent`;
     const generationConfig: Record<string, unknown> = {
       temperature,
       maxOutputTokens: maxTokens,
@@ -294,7 +375,10 @@ async function callByokLlm(
     }
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': config.apiKey.trim(),
+      },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
@@ -416,9 +500,14 @@ export async function proofreadTranscriptWithByok(
   }
 
   const parsed = JSON.parse(match[0]) as { title?: unknown; contextNote?: unknown };
-  const nextTitle = typeof parsed.title === 'string' ? parsed.title.trim() : input.title;
+  const nextTitle =
+    typeof parsed.title === 'string'
+      ? truncateText(parsed.title.trim(), MAX_AI_TITLE_LENGTH)
+      : input.title;
   const nextContext =
-    typeof parsed.contextNote === 'string' ? parsed.contextNote.trim() : input.contextNote;
+    typeof parsed.contextNote === 'string'
+      ? truncateText(parsed.contextNote.trim(), MAX_AI_CONTEXT_LENGTH)
+      : input.contextNote;
 
   return {
     title: nextTitle || input.title,
@@ -472,17 +561,19 @@ export async function editTodoWithVoice(
 
   const title =
     typeof parsed.title === 'string' && parsed.title.trim()
-      ? parsed.title.trim()
+      ? truncateText(parsed.title.trim(), MAX_AI_TITLE_LENGTH)
       : todo.title;
   const contextNote =
-    typeof parsed.contextNote === 'string' ? parsed.contextNote.trim() : todo.contextNote;
+    typeof parsed.contextNote === 'string'
+      ? truncateText(parsed.contextNote.trim(), MAX_AI_CONTEXT_LENGTH)
+      : todo.contextNote;
   const tags = Array.isArray(parsed.tags)
-    ? parsed.tags.map((t) => String(t).trim()).filter(Boolean)
+    ? normalizeAiTags(parsed.tags)
     : todo.tags;
   const icon = isNoteIconId(parsed.icon) ? parsed.icon : todo.icon;
   const summary =
     typeof parsed.summary === 'string' && parsed.summary.trim()
-      ? parsed.summary.trim()
+      ? truncateText(parsed.summary.trim(), MAX_AI_SUMMARY_LENGTH)
       : '已依語音指令調整內容';
 
   return {

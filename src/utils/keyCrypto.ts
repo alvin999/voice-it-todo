@@ -3,6 +3,9 @@ import type { KeyStorageMode } from '../types';
 const DB_NAME = 'postittodo_keystore_v1';
 const STORE_NAME = 'keys';
 const DEVICE_KEY_ID = 'transparent_aes_key';
+export const DEFAULT_PBKDF2_ITERATIONS = 600000;
+const LEGACY_PBKDF2_ITERATIONS = 150000;
+export const MIN_KEY_PASSWORD_LENGTH = 8;
 
 function toBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -66,7 +69,11 @@ async function getOrCreateDeviceKey(): Promise<CryptoKey> {
   return key;
 }
 
-async function derivePasswordKey(password: string, salt: Uint8Array): Promise<CryptoKey> {
+async function derivePasswordKey(
+  password: string,
+  salt: Uint8Array,
+  iterations = DEFAULT_PBKDF2_ITERATIONS
+): Promise<CryptoKey> {
   const enc = new TextEncoder();
   const baseKey = await crypto.subtle.importKey(
     'raw',
@@ -80,7 +87,7 @@ async function derivePasswordKey(password: string, salt: Uint8Array): Promise<Cr
     {
       name: 'PBKDF2',
       salt: salt as BufferSource,
-      iterations: 150000,
+      iterations,
       hash: 'SHA-256',
     },
     baseKey,
@@ -95,6 +102,7 @@ export interface StoredSecretEnvelope {
   ciphertext?: string;
   iv?: string;
   salt?: string;
+  iterations?: number;
   plainValue?: string;
 }
 
@@ -125,12 +133,12 @@ export async function sealApiKey(
     };
   }
 
-  if (!password) {
-    throw new Error('密碼加密模式需要輸入解密密碼');
+  if (!password || password.length < MIN_KEY_PASSWORD_LENGTH) {
+    throw new Error(`密碼加密模式需要設定至少 ${MIN_KEY_PASSWORD_LENGTH} 字元的解密密碼`);
   }
 
   const salt = crypto.getRandomValues(new Uint8Array(16));
-  const key = await derivePasswordKey(password, salt);
+  const key = await derivePasswordKey(password, salt, DEFAULT_PBKDF2_ITERATIONS);
   const encrypted = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv },
     key,
@@ -141,6 +149,7 @@ export async function sealApiKey(
     mode: 'password',
     salt: toBase64(salt),
     iv: toBase64(iv),
+    iterations: DEFAULT_PBKDF2_ITERATIONS,
     ciphertext: toBase64(new Uint8Array(encrypted)),
   };
 }
@@ -176,7 +185,11 @@ export async function unsealApiKey(
   }
 
   const salt = fromBase64(envelope.salt);
-  const key = await derivePasswordKey(password, salt);
+  const iterations =
+    typeof envelope.iterations === 'number' && envelope.iterations >= LEGACY_PBKDF2_ITERATIONS
+      ? envelope.iterations
+      : LEGACY_PBKDF2_ITERATIONS;
+  const key = await derivePasswordKey(password, salt, iterations);
   const decrypted = await crypto.subtle.decrypt(
     { name: 'AES-GCM', iv: iv as BufferSource },
     key,

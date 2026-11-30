@@ -2,7 +2,7 @@
 
 > 「大方吾語，大方無虞」
 
-現代化、語音優先（Voice-First）的極簡待辦便利貼應用，採用 **Local-first + BYOK AI + Headless Cloudflare** 架構設計，無需綁定信用卡即可免費部署上線。
+現代化、語音優先（Voice-First）的極簡待辦便利貼應用，採用 **Local-first + BYOK AI + Cloudflare Pages Functions** 架構設計，無需綁定信用卡即可免費部署上線。
 
 ![大方無虞 VoiceItTodo 畫面預覽](./screenshots/screenshot.png)
 
@@ -23,23 +23,22 @@
 
 **大方無虞 VoiceItTodo** 的解法：
 - **語音快速捕捉**：內建 Web Speech API（`zh-TW`）即時語音輸入，打開即可口述。
-- **自動拆解脈絡（一般整理 / 智慧解析）**：支援自備 AI 金鑰（BYOK：Ollama / Groq / Gemini / OpenAI / Claude）進行語意拆解，未設定金鑰時自動降級為本機整理，將口語拆成**精簡標題**、**脈絡備註**、**時間／情境標籤**，並保留**原始逐字稿**（漸進式展開查看，主畫面維持清爽）。
+- **自動拆解脈絡（一般整理 / 智慧解析）**：支援自備 AI 金鑰（BYOK：Gemini / Groq / OpenAI / Claude / OpenRouter / 本機 Ollama）進行語意拆解，未設定金鑰時自動降級為本機整理，將口語拆成**精簡標題**、**脈絡備註**、**時間／情境標籤**，並保留**原始逐字稿**（漸進式展開查看，主畫面維持清爽）。
 - **Local-first 免登入即用**：預設將資料儲存在瀏覽器本機，零延遲、離線可用。
-- **Headless 雲端同步**：透過 `X-Space-Key` 隔離不同使用者空間，可選配連接 **Cloudflare Workers + D1** 實現跨裝置同步或供 iOS 捷徑等外部工具無頭寫入。
+- **Google OAuth 雲端同步**：可選配連接 **Cloudflare Pages Functions + D1**，登入 Google 帳號即可安全地進行跨裝置雲端同步。
 
 ## 🛠️ 技術架構
 
-### 前端（專案根目錄 `src/`）
+### 前端（`src/`）
 - React 19 + TypeScript + Vite
 - `@dnd-kit`（流暢拖曳排序）
 - `lucide-react`（現代化圖示）
 - Web Speech API（免後端成本的即時語音輸入）
-- BYOK AI 解析（支援本機 Ollama 或各大雲端 LLM API）
+- BYOK AI 解析（支援本機 Ollama 或各大雲端 LLM API，金鑰於本機以 Web Crypto AES-GCM / PBKDF2 保護）
 
-### Headless 後端 (`worker/`)
-- **Cloudflare Workers** + **Hono**（Edge API，零冷啟動）
+### 後端（`functions/api/[[route]].ts`）
+- **Cloudflare Pages Functions** + **Hono**（與前端同源部署，支援 PKCE OAuth 2.0、HttpOnly JWT Session 與伺服器端撤銷機制）
 - **Cloudflare D1**（Serverless SQLite，免費版 500 MB / 單庫、5 GB 總空間，免綁信用卡）
-- **Cloudflare Workers AI**（選配，用於語意拆解強化）
 
 ## 🚀 本地開發
 
@@ -49,30 +48,32 @@ npm install
 npm run dev
 ```
 
-### 2. 啟動 Headless Worker（選配）
+### 2. 本地啟動完整 Pages Functions + D1（選配，需雲端登入與同步時使用）
 ```bash
-cd worker
-npm install
-npm run db:migrate:local
-npm run dev
+npm run build
+npx wrangler d1 execute voice-it-todo-db --local --file=./schema.sql
+npx wrangler pages dev dist
 ```
 
 ## ☁️ 部署到 Cloudflare（完全免費、免綁信用卡）
 
-### 1. 部署 Headless API (Workers + D1)
+### 1. 建立並初始化 Cloudflare D1 資料庫
 ```bash
-cd worker
 npx wrangler login
-npx wrangler d1 create postittodo-db
-# 將終端機顯示的 database_id 填入 worker/wrangler.toml
-npm run db:migrate:remote
-npm run deploy
+npx wrangler d1 create voice-it-todo-db
+# 將終端機顯示的 database_id 填入根目錄 wrangler.toml
+npx wrangler d1 execute voice-it-todo-db --remote --file=./schema.sql
 ```
 
-### 2. 部署前端 (Cloudflare Pages)
+### 2. 部署 Cloudflare Pages（前後端同源一體部署）
 1. 前往 Cloudflare Dashboard → **Workers & Pages** → **Create** → **Pages**，連接此 GitHub Repo。
 2. 建置設定：
    - **Root directory**：留空（專案根目錄）
    - **Build command**: `npm run build`
    - **Build output directory**: `dist`
-   - **環境變數（選填）**: `VITE_API_URL` = 你的 Worker 網址（例如 `https://voice-it-todo-api.xxx.workers.dev`）
+3. 綁定 D1 與設定環境變數（**Settings** → **Bindings / Environment variables**）：
+   - **D1 Database Binding**：變數名稱設為 `DB`，指向 `voice-it-todo-db`
+   - `GOOGLE_CLIENT_ID`：Google Cloud Console 建立的 OAuth 2.0 Client ID（授權重新導向 URI 設為 `https://<你的網域>/api/auth/callback`）
+   - `GOOGLE_CLIENT_SECRET`：對應的 OAuth 2.0 Client Secret
+   - `JWT_SECRET`：高熵隨機字串（**至少 32 bytes**，例如執行 `openssl rand -base64 32` 產生）
+   - `APP_ORIGIN`（建議設定）：正式站網域，例如 `https://your-app.pages.dev`

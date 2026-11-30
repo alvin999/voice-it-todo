@@ -28,3 +28,12 @@ CREATE TABLE IF NOT EXISTS todos (
 -- 必建複合索引：避免全表掃描，節省 D1 免費版每日 row reads 額度
 CREATE INDEX IF NOT EXISTS idx_todos_user_order
   ON todos (user_id, sort_order ASC, created_at DESC);
+
+-- 已撤銷的 JWT 工作階段黑名單 (登出或強制撤銷時寫入，直到過期後可定期清理)
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+  jti TEXT PRIMARY KEY,
+  expires_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expires
+  ON revoked_tokens (expires_at);
