@@ -1,0 +1,10 @@
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "❌ [pre-commit] 找不到 gitleaks 指令，已阻擋本次 commit。"
+  echo "請先安裝 gitleaks 後再試："
+  echo "  - Windows: winget install Gitleaks.Gitleaks"
+  echo "  - macOS:   brew install gitleaks"
+  echo "  - Linux:   請參考 https://github.com/gitleaks/gitleaks#installing"
+  exit 1
+fi
+
+gitleaks protect --staged --verbose --redact

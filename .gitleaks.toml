@@ -1,0 +1,19 @@
+title = "VoiceItTodo Gitleaks Config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Ignore build outputs, dependencies, and intentional test/placeholder patterns"
+paths = [
+  '''^dist/''',
+  '''^node_modules/''',
+  '''^package-lock\.json$''',
+  '''^src/utils/__tests__/security\.test\.ts$''',
+  '''^functions/api/__tests__/apiSecurity\.test\.ts$''',
+]
+regexes = [
+  '''AIzaSy\.\.\.''',
+  '''sk-or-v1-\.\.\.''',
+  '''sk-ant-\.\.\.''',
+]
