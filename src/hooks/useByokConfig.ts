@@ -53,7 +53,7 @@ function loadMeta(): Omit<ByokConfig, 'apiKey'> {
       provider,
       model: typeof parsed.model === 'string' ? parsed.model : '',
       baseUrl: safeBase.url,
-      storageMode: parsed.storageMode ?? 'transparent',
+      storageMode: parsed.storageMode === 'password' ? 'password' : 'transparent',
     };
   } catch {
     return getDefaultMeta();
@@ -78,7 +78,7 @@ export function useByokConfig() {
   const [isLocked, setIsLocked] = useState(false);
   const [cryptoError, setCryptoError] = useState<string | null>(null);
 
-  // 初始化時嘗試自動解密 (transparent / plain) 或標記為需要密碼解鎖
+  // 初始化時嘗試自動解密 (transparent) 或標記為需要密碼解鎖
   useEffect(() => {
     const envelope = loadEnvelope();
     if (!envelope) return;

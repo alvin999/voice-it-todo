@@ -103,7 +103,6 @@ export interface StoredSecretEnvelope {
   iv?: string;
   salt?: string;
   iterations?: number;
-  plainValue?: string;
 }
 
 export async function sealApiKey(
@@ -112,8 +111,8 @@ export async function sealApiKey(
   password?: string
 ): Promise<StoredSecretEnvelope> {
   const cleaned = apiKey.trim();
-  if (!cleaned || mode === 'plain') {
-    return { mode: 'plain', plainValue: cleaned };
+  if (!cleaned) {
+    throw new Error('API Key 不可為空');
   }
 
   const enc = new TextEncoder();
@@ -158,10 +157,6 @@ export async function unsealApiKey(
   envelope: StoredSecretEnvelope,
   password?: string
 ): Promise<string> {
-  if (envelope.mode === 'plain') {
-    return envelope.plainValue ?? '';
-  }
-
   if (!envelope.ciphertext || !envelope.iv) {
     return '';
   }

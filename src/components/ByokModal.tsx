@@ -45,11 +45,6 @@ const STORAGE_MODES: Array<{
       label: '密碼加密',
       desc: 'PBKDF2 + AES-GCM 加密，重整頁面後需輸入密碼解鎖金鑰',
     },
-    {
-      value: 'plain',
-      label: '無加密',
-      desc: '明文存於本機 localStorage',
-    },
   ];
 
 export function ByokModal({
