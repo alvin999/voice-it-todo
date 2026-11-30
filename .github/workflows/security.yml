@@ -40,7 +40,7 @@ jobs:
         run: npm run build
 
       - name: Typecheck Pages Functions
-        run: npx tsc --noEmit functions/api/[[route]].ts
+        run: npx tsc --noEmit --target es2022 --moduleResolution bundler --skipLibCheck functions/api/[[route]].ts
 
   gitleaks:
     name: Secret Scan (Gitleaks)
