@@ -1,5 +1,10 @@
 # 大方無虞 VoiceItTodo
 
+[![Security & Quality Checks](https://github.com/alvin999/voice-it-todo/actions/workflows/security.yml/badge.svg)](https://github.com/alvin999/voice-it-todo/actions/workflows/security.yml)
+[![CodeQL](https://github.com/alvin999/voice-it-todo/actions/workflows/codeql.yml/badge.svg)](https://github.com/alvin999/voice-it-todo/actions/workflows/codeql.yml)
+[![Dependabot](https://img.shields.io/badge/Dependabot-enabled-brightgreen.svg?logo=dependabot)](https://github.com/alvin999/voice-it-todo/security/dependabot)
+[![Security Policy](https://img.shields.io/badge/Security-Policy-blue.svg?logo=shield)](./SECURITY.md)
+
 > 「大方吾語，大方無虞」
 
 現代化、語音優先（Voice-First）的極簡待辦便利貼應用，採用 **Local-first + BYOK AI + Cloudflare Pages Functions** 架構設計，無需綁定信用卡即可免費部署上線。
