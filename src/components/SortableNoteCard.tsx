@@ -382,6 +382,7 @@ export function SortableNoteCard({
             type="button"
             className="icon-btn"
             aria-label={expanded ? '收合細節' : '展開脈絡細節'}
+            data-tooltip={expanded ? '收合細節' : '展開脈絡細節'}
             onClick={() => setExpanded((prev) => !prev)}
           >
             {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
@@ -390,7 +391,7 @@ export function SortableNoteCard({
             type="button"
             className={`icon-btn ${voiceEditOpen ? 'is-voice-active' : ''}`}
             aria-label="用語音修改待辦"
-            title={
+            data-tooltip={
               canUseAi
                 ? '用語音指令修改此待辦（AI 解析差異預覽）'
                 : '用語音修改或補充此待辦（支援「把 A 改成 B」或補充脈絡）'
@@ -404,6 +405,7 @@ export function SortableNoteCard({
             type="button"
             className="icon-btn"
             aria-label="編輯待辦與脈絡"
+            data-tooltip="編輯待辦與脈絡"
             onClick={startEditing}
           >
             <Pencil size={15} />
@@ -412,6 +414,7 @@ export function SortableNoteCard({
             type="button"
             className="icon-btn danger"
             aria-label="刪除待辦"
+            data-tooltip="刪除待辦"
             onClick={() => onDelete(todo.id)}
           >
             <Trash2 size={15} />
