@@ -386,6 +386,7 @@ export function SortableNoteCard({
             onClick={() => setExpanded((prev) => !prev)}
           >
             {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+            <span className="icon-btn-label">{expanded ? '收合' : '細節'}</span>
           </button>
           <button
             type="button"
@@ -393,13 +394,14 @@ export function SortableNoteCard({
             aria-label="用語音修改待辦"
             data-tooltip={
               canUseAi
-                ? '用語音指令修改此待辦（AI 解析差異預覽）'
-                : '用語音修改或補充此待辦（支援「把 A 改成 B」或補充脈絡）'
+                ? '語音指令修改（AI 預覽）'
+                : '語音修改或補充脈絡'
             }
             onClick={openVoiceEdit}
             disabled={!commandVoice.isSupported}
           >
             <Mic size={15} />
+            <span className="icon-btn-label">語音</span>
           </button>
           <button
             type="button"
@@ -409,6 +411,7 @@ export function SortableNoteCard({
             onClick={startEditing}
           >
             <Pencil size={15} />
+            <span className="icon-btn-label">編輯</span>
           </button>
           <button
             type="button"
@@ -418,6 +421,7 @@ export function SortableNoteCard({
             onClick={() => onDelete(todo.id)}
           >
             <Trash2 size={15} />
+            <span className="icon-btn-label">刪除</span>
           </button>
         </div>
       </div>
@@ -701,11 +705,12 @@ export function SortableNoteCard({
                         key={item.id}
                         type="button"
                         className={`icon-picker-btn ${isActive ? 'is-active' : ''}`}
-                        title={item.label}
+                        data-tooltip={item.label}
                         aria-label={`選擇圖示 ${item.label}`}
                         onClick={() => onUpdate(todo.id, { icon: item.id })}
                       >
                         <ItemIcon size={14} />
+                        <span className="icon-picker-label">{item.label}</span>
                       </button>
                     );
                   })}
