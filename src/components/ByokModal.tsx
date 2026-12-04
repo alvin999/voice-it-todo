@@ -401,11 +401,14 @@ export function ByokModal({
                 <p className="field-help" style={{ color: 'var(--danger)' }}>
                   {detectError}
                 </p>
-              ) : detectedModels.length > 0 ? (
+              ) : (
                 <p className="field-help">
-                  已偵測到 {detectedModels.length} 個可用模型。
+                  {detectedModels.length > 0
+                    ? `已偵測到 ${detectedModels.length} 個可用模型。`
+                    : ''}
+                  建議選擇一般文字對話模型（如輕量快速的 Flash / Mini / Haiku 等）。若選擇語音（TTS／STT）、繪圖或純向量模型，分析時會因不支援文字對話而無法正常回傳結果。
                 </p>
-              ) : null}
+              )}
             </div>
 
             {preset.requiresKey && (

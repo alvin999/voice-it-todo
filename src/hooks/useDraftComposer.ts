@@ -25,6 +25,11 @@ export interface AddTodoOptions {
   mode?: InputParseMode;
   respectManualIcon?: boolean;
   isVoice?: boolean;
+  title?: string;
+  contextNote?: string;
+  tags?: string[];
+  transcript?: string;
+  skipAi?: boolean;
   byokConfig?: ByokConfig;
   onFallbackNotice?: (notice: string) => void;
 }
@@ -80,6 +85,9 @@ export function useDraftComposer({
   const commandUndoTimerRef = useRef<number | null>(null);
   const [isProofreading, setIsProofreading] = useState(false);
   const [isOrganizingDraft, setIsOrganizingDraft] = useState(false);
+  const [rawVoiceTranscript, setRawVoiceTranscript] = useState<string | null>(null);
+  const [hasAiOrganizedDraft, setHasAiOrganizedDraft] = useState(false);
+  const [aiDraftTags, setAiDraftTags] = useState<string[]>([]);
   const [proofreadBackup, setProofreadBackup] = useState<{
     title: string;
     context: string;
@@ -115,6 +123,8 @@ export function useDraftComposer({
   usedVoiceInDraftRef.current = usedVoiceInDraft;
   const isOrganizingDraftRef = useRef(isOrganizingDraft);
   isOrganizingDraftRef.current = isOrganizingDraft;
+  const rawVoiceTranscriptRef = useRef(rawVoiceTranscript);
+  rawVoiceTranscriptRef.current = rawVoiceTranscript;
 
   const rebuildDraftFromSegments = (nextSegments: VoiceSegment[]) => {
     const titleParts = nextSegments
@@ -178,22 +188,25 @@ export function useDraftComposer({
         title: draftTitleRef.current,
         context: draftContextRef.current,
       };
-      const items = await parseNoteWithByok(combined, currentConfig);
-      if (items.length === 1) {
-        const first = items[0];
+      if (usedVoiceInDraftRef.current && !rawVoiceTranscriptRef.current) {
+        const segmentTranscript = voiceSegmentsRef.current
+          .map((s) => s.rawText.trim())
+          .filter(Boolean)
+          .join(' ');
+        setRawVoiceTranscript(segmentTranscript || combined);
+      }
+      const parsed = await parseNoteWithByok(combined, currentConfig);
+      if (parsed) {
         setProofreadBackup(backup);
-        setDraftTitle(first.title);
-        setDraftContext(first.contextNote);
+        setDraftTitle(parsed.title);
+        setDraftContext(parsed.contextNote);
+        setAiDraftTags(parsed.tags);
+        setHasAiOrganizedDraft(true);
         setVoiceSegments([]);
-        if (!hasManualIconRef.current && first.icon) {
-          setSelectedIcon(first.icon);
+        if (!hasManualIconRef.current && parsed.icon) {
+          setSelectedIcon(parsed.icon);
         }
-        showToast('AI 已自動整理標題與內文', 'info');
-      } else if (items.length > 1) {
-        showToast(
-          `AI 偵測到 ${items.length} 項待辦，點擊「新增便利貼」將自動拆分為 ${items.length} 張卡片`,
-          'info'
-        );
+        showToast('AI 已校正語音文字並整理標題與內文，請確認後新增', 'info');
       }
     } catch (err) {
       const reason = err instanceof Error ? err.message : '無法連線至 AI 模型';
@@ -246,6 +259,9 @@ export function useDraftComposer({
             setVoiceSegments([]);
             setDraftTitle('');
             setDraftContext('');
+            setRawVoiceTranscript(null);
+            setHasAiOrganizedDraft(false);
+            setAiDraftTags([]);
             setProofreadBackup(null);
             showCommandUndoBanner('已依語音指令清空草稿', snap);
           }
@@ -259,6 +275,8 @@ export function useDraftComposer({
 
       pushUndoSnapshot();
       setUsedVoiceInDraft(true);
+      setHasAiOrganizedDraft(false);
+      setAiDraftTags([]);
       setProofreadBackup(null);
 
       const { text: cleanText, replacements } = applyGlossary(
@@ -280,6 +298,12 @@ export function useDraftComposer({
 
       const nextSegments = [...voiceSegmentsRef.current, newSegment];
       setVoiceSegments(nextSegments);
+      setRawVoiceTranscript(
+        nextSegments
+          .map((s) => s.rawText.trim())
+          .filter(Boolean)
+          .join(' ') || null
+      );
 
       if (target === 'title') {
         setDraftTitle(cleanText);
@@ -332,6 +356,13 @@ export function useDraftComposer({
       mode: parseMode,
       respectManualIcon: hasManualIcon,
       isVoice: usedVoiceInDraft,
+      title: hasAiOrganizedDraft ? draftTitle.trim() : undefined,
+      contextNote: hasAiOrganizedDraft ? draftContext.trim() : undefined,
+      tags: hasAiOrganizedDraft
+        ? Array.from(new Set([...aiDraftTags, ...liveDraftHashtags]))
+        : undefined,
+      transcript: rawVoiceTranscript ?? undefined,
+      skipAi: hasAiOrganizedDraft,
       byokConfig,
       onFallbackNotice: (notice) => showToast(notice, 'error'),
     });
@@ -340,6 +371,9 @@ export function useDraftComposer({
       setDraftContext('');
       setVoiceSegments([]);
       setSegmentUndoStack([]);
+      setRawVoiceTranscript(null);
+      setHasAiOrganizedDraft(false);
+      setAiDraftTags([]);
       setProofreadBackup(null);
       setCommandUndoNotice(null);
       lastAutoSkeletonRef.current = '';
@@ -440,6 +474,15 @@ export function useDraftComposer({
     onClearAiNotice();
     try {
       const backup = { title: draftTitle, context: draftContext };
+      if (usedVoiceInDraft && !rawVoiceTranscript) {
+        const segmentTranscript = voiceSegments
+          .map((s) => s.rawText.trim())
+          .filter(Boolean)
+          .join(' ');
+        setRawVoiceTranscript(
+          segmentTranscript || [draftTitle.trim(), draftContext.trim()].filter(Boolean).join('\n')
+        );
+      }
       const corrected = await proofreadTranscriptWithByok(
         { title: draftTitle, contextNote: draftContext },
         byokConfig
@@ -447,6 +490,7 @@ export function useDraftComposer({
       setProofreadBackup(backup);
       setDraftTitle(corrected.title);
       setDraftContext(corrected.contextNote);
+      setHasAiOrganizedDraft(true);
     } catch (err) {
       showToast(
         err instanceof Error ? `AI 錯字校對失敗：${err.message}` : 'AI 錯字校對失敗，請檢查金鑰設定或稍後再試。',
@@ -462,6 +506,8 @@ export function useDraftComposer({
     setDraftTitle(proofreadBackup.title);
     setDraftContext(proofreadBackup.context);
     setProofreadBackup(null);
+    setHasAiOrganizedDraft(false);
+    setAiDraftTags([]);
   };
 
   const syncDraftContextWithIcon = (icon: NoteIconId) => {
@@ -546,6 +592,8 @@ export function useDraftComposer({
     commandUndoNotice,
     isProofreading,
     isOrganizingDraft,
+    rawVoiceTranscript,
+    hasAiOrganizedDraft,
     hasProofreadBackup: Boolean(proofreadBackup),
     voice,
     rerecordVoice,

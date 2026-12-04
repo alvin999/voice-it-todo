@@ -314,6 +314,11 @@ export function useTodoStore() {
         mode?: InputParseMode;
         respectManualIcon?: boolean;
         isVoice?: boolean;
+        title?: string;
+        contextNote?: string;
+        tags?: string[];
+        transcript?: string;
+        skipAi?: boolean;
         byokConfig?: ByokConfig;
         onFallbackNotice?: (notice: string) => void;
       } = {}
@@ -326,20 +331,28 @@ export function useTodoStore() {
         mode = 'smart',
         respectManualIcon = false,
         isVoice = false,
+        title: confirmedTitle,
+        contextNote: confirmedContext,
+        tags: confirmedTags,
+        transcript: rawTranscript,
+        skipAi = false,
         byokConfig,
         onFallbackNotice,
       } = options;
 
-      // 樂觀更新：立即以本機規則建立卡片並插入清單，不阻塞輸入流暢度
+      // 樂觀更新：立即建立單張卡片並插入清單，不阻塞輸入流暢度
       const fallbackParsed = parseVoiceOrTextNote(trimmed, isVoice);
       const now = new Date().toISOString();
       const optimisticId = crypto.randomUUID();
       const optimisticTodo: Todo = {
         id: optimisticId,
-        title: fallbackParsed.title,
-        contextNote: fallbackParsed.contextNote,
-        transcript: fallbackParsed.transcript,
-        tags: fallbackParsed.tags,
+        title: skipAi && confirmedTitle ? confirmedTitle : fallbackParsed.title,
+        contextNote:
+          skipAi && confirmedContext !== undefined
+            ? confirmedContext
+            : fallbackParsed.contextNote,
+        transcript: rawTranscript ?? fallbackParsed.transcript,
+        tags: skipAi && confirmedTags ? confirmedTags : fallbackParsed.tags,
         icon: respectManualIcon ? icon : (fallbackParsed.icon ?? icon),
         completed: false,
         order: 0,
@@ -352,7 +365,7 @@ export function useTodoStore() {
         ...prev.map((item, idx) => ({ ...item, order: idx + 1 })),
       ]);
 
-      const shouldRunByok = mode === 'smart' && byokConfig?.enabled;
+      const shouldRunByok = !skipAi && mode === 'smart' && byokConfig?.enabled;
       let fallbackNotice: string | undefined = undefined;
 
       if (shouldRunByok && !byokConfig.apiKey.trim() && byokConfig.provider !== 'ollama') {
@@ -364,17 +377,17 @@ export function useTodoStore() {
         return { ok: true, fallbackNotice };
       }
 
-      // 智慧模式：於背景執行 BYOK AI 解析，完成後無縫更新或拆分為多張卡片
+      // 智慧模式（未於草稿確認時）：於背景執行 BYOK AI 校正與整理，完成後更新此卡片
       setAiPendingIds((prev) => [...prev, optimisticId]);
 
       void (async () => {
-        let parsedList: ParsedNoteInput[] | null = null;
+        let parsedItem: ParsedNoteInput | null = null;
         let bgFallbackNotice: string | undefined = undefined;
 
         try {
-          const byokResults = await parseNoteWithByok(trimmed, byokConfig);
-          if (byokResults.length > 0) {
-            parsedList = byokResults;
+          const byokResult = await parseNoteWithByok(trimmed, byokConfig);
+          if (byokResult) {
+            parsedItem = byokResult;
           } else {
             bgFallbackNotice = 'AI 未回傳有效整理結果，已改用本機規則整理。';
           }
@@ -397,7 +410,7 @@ export function useTodoStore() {
 
         const currentCard = todosRef.current[existingIndex];
 
-        if (!parsedList || wasEdited) {
+        if (!parsedItem || wasEdited) {
           if (bgFallbackNotice) {
             onFallbackNotice?.(bgFallbackNotice);
           }
@@ -406,31 +419,24 @@ export function useTodoStore() {
         }
 
         const finishedAt = new Date().toISOString();
-        const aiTodos: Todo[] = parsedList.map((item, idx) => ({
-          id: idx === 0 ? optimisticId : crypto.randomUUID(),
-          title: item.title,
-          contextNote: item.contextNote,
-          transcript: item.transcript,
-          tags: item.tags,
-          icon: respectManualIcon ? currentCard.icon : (item.icon ?? icon),
-          completed: idx === 0 ? currentCard.completed : false,
-          order: existingIndex + idx,
-          createdAt: idx === 0 ? currentCard.createdAt : finishedAt,
+        const updatedTodo: Todo = {
+          id: optimisticId,
+          title: parsedItem.title,
+          contextNote: parsedItem.contextNote,
+          transcript: rawTranscript ?? parsedItem.transcript,
+          tags: parsedItem.tags,
+          icon: respectManualIcon ? currentCard.icon : (parsedItem.icon ?? icon),
+          completed: currentCard.completed,
+          order: existingIndex,
+          createdAt: currentCard.createdAt,
           updatedAt: finishedAt,
-        }));
+        };
 
-        setTodos((prev) => {
-          const idx = prev.findIndex((t) => t.id === optimisticId);
-          if (idx === -1) return prev;
-          const next = [
-            ...prev.slice(0, idx),
-            ...aiTodos,
-            ...prev.slice(idx + 1),
-          ];
-          return next.map((item, orderIdx) => ({ ...item, order: orderIdx }));
-        });
+        setTodos((prev) =>
+          prev.map((item) => (item.id === optimisticId ? updatedTodo : item))
+        );
 
-        void syncCreatedTodosToCloud(aiTodos);
+        void syncCreatedTodosToCloud([updatedTodo]);
       })();
 
       return { ok: true };

@@ -49,6 +49,8 @@ export function NoteComposer({
     commandUndoNotice,
     isProofreading,
     isOrganizingDraft,
+    rawVoiceTranscript,
+    hasAiOrganizedDraft,
     hasProofreadBackup,
     voice,
     rerecordVoice,
@@ -222,7 +224,29 @@ export function NoteComposer({
       {isOrganizingDraft && (
         <div className="interim-banner" role="status">
           <Sparkles size={14} />
-          <span>AI 正在分析語音內容並整理標題與內文…</span>
+          <span>AI 正在校正語音內容並整理標題與內文…</span>
+        </div>
+      )}
+
+      {rawVoiceTranscript && hasAiOrganizedDraft && !isOrganizingDraft && (
+        <div
+          className="interim-banner"
+          style={{
+            marginTop: 8,
+            flexDirection: 'column',
+            alignItems: 'stretch',
+            gap: 4,
+          }}
+          role="region"
+          aria-label="語音辨識原文對照"
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.78rem', fontWeight: 600 }}>
+            <Mic size={13} />
+            <span>語音辨識原文（上方為 AI 校正後內容，確認無誤後即可新增）</span>
+          </div>
+          <div style={{ fontSize: '0.84rem', opacity: 0.85, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+            {rawVoiceTranscript}
+          </div>
         </div>
       )}
 
@@ -338,7 +362,7 @@ export function NoteComposer({
               type="button"
               className={`mode-switch-btn ${parseMode === 'smart' ? 'is-active' : ''}`}
               onClick={() => setParseMode('smart')}
-              title="AI 自動解析語意、拆卡並挑選適合的圖示"
+              title="AI 自動校正錯字、整理標題與內文並挑選適合的圖示"
             >
               <Sparkles size={13} />
               <span>智慧解析</span>

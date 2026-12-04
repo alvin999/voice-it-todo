@@ -268,16 +268,15 @@ export function buildSystemPrompt(): string {
       : '';
 
   return [
-    '任務：將輸入文字轉換為台灣繁體中文結構化待辦資料。',
-    '輸入處理：輸入可能來自台灣中文語音辨識；依上下文修正同音錯字並移除語助詞，保留專有名詞與原始行動語意。',
-    '欄位與拆分規格：',
-    '1. items：待辦項目陣列。僅當輸入包含多個獨立待辦事項時拆分為多筆；單一待辦維持 1 筆。',
-    '2. title：字串，核心行動標題，僅保留主要動作與核心對象，建議 4 至 16 字。',
-    '3. contextNote：字串，包含原因、背景、對象細節、時間期限、地點、數量、規格型號與補充說明；無額外資訊時為空字串 ""。',
-    '4. tags：字串陣列，擷取關鍵時間與情境標籤；輸入包含 #標籤 時移除 # 符號後納入。',
-    `5. icon：字串，值必須為以下 ID 之一：${ICON_GUIDE}。`,
-    '輸出格式：僅輸出合法 JSON 物件，不含 Markdown 標記或額外說明文字：',
-    '{"items":[{"title":"string","contextNote":"string","tags":["string"],"icon":"string"}]}',
+    '任務：將輸入文字校正並轉換為單筆結構化待辦資料。',
+    '輸入處理：輸入可能來自語音辨識（單一語言或包含多語言混用）。依輸入主要語言輸出並保留專有名詞與外文詞彙；依上下文修正同音錯字、漏字與標點，移除無意義語助詞，維持原始語意。',
+    '欄位規格：',
+    '1. title：字串，核心行動標題，建議 4 至 16 字（或簡短片語）。',
+    '2. contextNote：字串，整合所有待辦細節、多項任務內容、原因、背景、對象、時間期限、地點、數量與規格；無額外資訊時為空字串 ""。',
+    '3. tags：字串陣列，擷取關鍵時間與情境標籤；輸入包含 #標籤 時移除 # 符號後納入。',
+    `4. icon：字串，值必須為以下 ID 之一：${ICON_GUIDE}。`,
+    '輸出格式：固定輸出單一合法 JSON 物件，不拆分多筆，不含 Markdown 標記或額外說明文字：',
+    '{"title":"string","contextNote":"string","tags":["string"],"icon":"string"}',
     fieldInstructions,
   ]
     .filter(Boolean)
@@ -319,22 +318,43 @@ function normalizeAiItem(item: RawAiItem, rawText: string): ParsedNoteInput | nu
   };
 }
 
-function extractParsedItems(text: string, rawText: string): ParsedNoteInput[] {
+function extractParsedItem(text: string, rawText: string): ParsedNoteInput | null {
   const cleanedText = text
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/i, '')
     .trim();
   const match = cleanedText.match(/\{[\s\S]*\}/);
-  if (!match) return [];
+  if (!match) return null;
   try {
     const parsed = JSON.parse(match[0]) as RawAiItem & { items?: RawAiItem[] };
-    const candidates = Array.isArray(parsed.items) ? parsed.items : [parsed];
-    return candidates
+    const candidates = (Array.isArray(parsed.items) ? parsed.items : [parsed])
       .slice(0, MAX_AI_ITEMS)
       .map((item) => normalizeAiItem(item, rawText))
       .filter((item): item is ParsedNoteInput => item !== null);
+    if (candidates.length === 0) return null;
+    if (candidates.length === 1) return candidates[0];
+
+    // 若模型仍回傳多筆陣列，合併為單一張便利貼內容以符合單卡規格
+    const [first, ...rest] = candidates;
+    const extraLines = rest.map((item) =>
+      item.contextNote ? `• ${item.title}：${item.contextNote}` : `• ${item.title}`
+    );
+    const mergedContext = [first.contextNote, ...extraLines]
+      .filter(Boolean)
+      .join('\n');
+    const mergedTags = Array.from(
+      new Set(candidates.flatMap((item) => item.tags))
+    ).slice(0, MAX_AI_TAGS_COUNT);
+
+    return {
+      title: first.title,
+      contextNote: truncateText(mergedContext, MAX_AI_CONTEXT_LENGTH),
+      transcript: rawText,
+      tags: mergedTags,
+      icon: first.icon,
+    };
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -453,34 +473,34 @@ async function callByokLlm(
 export async function parseNoteWithByok(
   rawText: string,
   config: ByokConfig
-): Promise<ParsedNoteInput[]> {
+): Promise<ParsedNoteInput | null> {
   const preset = PROVIDER_PRESETS[config.provider];
-  if (!config.enabled) return [];
-  if (preset.requiresKey && !config.apiKey.trim()) return [];
-  if (!config.model.trim()) return [];
+  if (!config.enabled) return null;
+  if (preset.requiresKey && !config.apiKey.trim()) return null;
+  if (!config.model.trim()) return null;
 
   const systemPrompt = buildSystemPrompt();
   const rawResponseText = await callByokLlm(systemPrompt, rawText, config, {
     jsonMode: true,
     maxTokens: 1536,
   });
-  const items = extractParsedItems(rawResponseText, rawText);
-  if (items.length === 0) {
+  const item = extractParsedItem(rawResponseText, rawText);
+  if (!item) {
     throw new Error('AI 回傳格式無法解析，請稍後再試或切換模型');
   }
-  return items;
+  return item;
 }
 
 /**
- * 僅校對台灣中文語音辨識產生的同音錯字、贅詞與標點，不拆分卡片。
+ * 僅校對語音辨識產生的同音錯字、漏字與標點，不拆分卡片。
  */
 export async function proofreadTranscriptWithByok(
   input: { title: string; contextNote: string },
   config: ByokConfig
 ): Promise<{ title: string; contextNote: string }> {
   const systemPrompt = [
-    '任務：台灣繁體中文語音逐字稿校對。',
-    '處理規格：針對輸入 JSON 的 title 與 contextNote，依上下文修正同音錯字、漏字與標點符號；維持單筆結構、原始語意、語氣與 #標籤 不變，不拆分項目且不增補未提及內容。',
+    '任務：語音逐字稿校對。',
+    '處理規格：輸入可能為單一語言或包含多語言混用。針對輸入 JSON 的 title 與 contextNote，依輸入主要語言與上下文修正同音錯字、漏字與標點符號，保留專有名詞、外文詞彙、原始語意與 #標籤，不拆分項目且不增補未提及內容。',
     '輸出格式：僅輸出合法 JSON 物件，不含 Markdown 標記或額外說明文字：{"title":"string","contextNote":"string"}',
   ].join('\n');
 
