@@ -91,6 +91,8 @@ export function SortableNoteCard({
     lang: 'zh-TW',
     continuous: false,
     maxAlternatives: 5,
+    byokConfig,
+    byokLocked,
     onFinalTranscript: (rawChunk) => {
       const { text: cleanChunk } = applyGlossary(rawChunk, glossaryRef.current);
       const target = activeFieldMicRef.current;
@@ -107,6 +109,8 @@ export function SortableNoteCard({
     lang: 'zh-TW',
     continuous: false,
     maxAlternatives: 5,
+    byokConfig,
+    byokLocked,
     onFinalTranscript: (rawChunk) => {
       const { text: cleanChunk } = applyGlossary(rawChunk, glossaryRef.current);
       setVoiceInstruction((prev) =>
@@ -523,8 +527,23 @@ export function SortableNoteCard({
                 </button>
               </div>
 
-              {voiceEditError && (
-                <div className="voice-edit-error">{voiceEditError}</div>
+              {(voiceEditError ||
+                commandVoice.diagnosticError ||
+                fieldVoice.diagnosticError) && (
+                <div className="voice-edit-error">
+                  <div>
+                    {voiceEditError ||
+                      commandVoice.diagnosticError?.message ||
+                      fieldVoice.diagnosticError?.message}
+                  </div>
+                  {(commandVoice.diagnosticError?.detail ||
+                    fieldVoice.diagnosticError?.detail) && (
+                    <div style={{ fontSize: '0.78rem', opacity: 0.9, marginTop: 2 }}>
+                      {commandVoice.diagnosticError?.detail ||
+                        fieldVoice.diagnosticError?.detail}
+                    </div>
+                  )}
+                </div>
               )}
 
               {voiceSuggestion && (

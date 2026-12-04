@@ -219,6 +219,10 @@ export function App() {
         byokEnabled={byok.config.enabled}
         byokLocked={byok.isLocked}
         onOpenTemplateModal={() => setTemplateModalOpen(true)}
+        onOpenByok={() => setByokModalOpen(true)}
+        onSwitchVoiceEngine={(engine) => {
+          void byok.saveConfig({ ...byok.config, voiceEngine: engine });
+        }}
         onLearnGlossary={handleLearnGlossary}
       />
 

@@ -21,6 +21,8 @@ export type ByokProvider = 'gemini' | 'groq' | 'openai' | 'claude' | 'openrouter
 
 export type KeyStorageMode = 'transparent' | 'password';
 
+export type VoiceEngine = 'browser' | 'ai';
+
 export interface ByokConfig {
   enabled: boolean;
   provider: ByokProvider;
@@ -28,6 +30,26 @@ export interface ByokConfig {
   baseUrl: string;
   apiKey: string;
   storageMode: KeyStorageMode;
+  voiceEngine: VoiceEngine;
+}
+
+export type VoiceErrorCode =
+  | 'offline'
+  | 'speech-service-unreachable'
+  | 'permission-denied'
+  | 'no-microphone'
+  | 'ai-not-configured'
+  | 'ai-unsupported-provider'
+  | 'ai-transcription-failed'
+  | 'unsupported'
+  | 'unknown';
+
+export interface VoiceDiagnosticError {
+  code: VoiceErrorCode;
+  rawError?: string;
+  message: string;
+  detail?: string;
+  suggestedAction?: 'open-byok' | 'switch-to-ai' | 'switch-to-browser';
 }
 
 export interface IconFieldConfig {

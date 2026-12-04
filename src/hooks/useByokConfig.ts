@@ -18,6 +18,7 @@ const DEFAULT_CONFIG: ByokConfig = {
   baseUrl: PROVIDER_PRESETS.gemini.defaultBaseUrl,
   apiKey: '',
   storageMode: 'transparent',
+  voiceEngine: 'browser',
 };
 
 function getDefaultMeta(): Omit<ByokConfig, 'apiKey'> {
@@ -27,6 +28,7 @@ function getDefaultMeta(): Omit<ByokConfig, 'apiKey'> {
     model: DEFAULT_CONFIG.model,
     baseUrl: DEFAULT_CONFIG.baseUrl,
     storageMode: DEFAULT_CONFIG.storageMode,
+    voiceEngine: DEFAULT_CONFIG.voiceEngine,
   };
 }
 
@@ -54,6 +56,7 @@ function loadMeta(): Omit<ByokConfig, 'apiKey'> {
       model: typeof parsed.model === 'string' ? parsed.model : '',
       baseUrl: safeBase.url,
       storageMode: parsed.storageMode === 'password' ? 'password' : 'transparent',
+      voiceEngine: parsed.voiceEngine === 'ai' ? 'ai' : 'browser',
     };
   } catch {
     return getDefaultMeta();

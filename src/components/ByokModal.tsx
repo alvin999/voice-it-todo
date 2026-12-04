@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { KeyRound, Lock, RefreshCw, ShieldCheck, Unlock, X } from 'lucide-react';
-import type { ByokConfig, ByokProvider, KeyStorageMode } from '../types';
+import type { ByokConfig, ByokProvider, KeyStorageMode, VoiceEngine } from '../types';
 import {
   fetchAvailableModels,
   PROVIDER_PRESETS,
   resolveSafeBaseUrl,
+  supportsAiAudioTranscription,
   type DetectedModel,
 } from '../utils/byokAi';
 import { MIN_KEY_PASSWORD_LENGTH } from '../utils/keyCrypto';
@@ -46,6 +47,23 @@ const STORAGE_MODES: Array<{
       desc: 'PBKDF2 + AES-GCM 加密，重整頁面後需輸入密碼解鎖金鑰',
     },
   ];
+
+const VOICE_ENGINES: Array<{
+  value: VoiceEngine;
+  label: string;
+  desc: string;
+}> = [
+  {
+    value: 'browser',
+    label: '瀏覽器內建語音（Google 語音）',
+    desc: '免 API Key、支援即時逐字辨識；若瀏覽器隱私設定或網路阻擋，可能出現連線錯誤',
+  },
+  {
+    value: 'ai',
+    label: 'AI 語音分析（BYOK 錄音轉錄）',
+    desc: '錄音結束後送交 AI 轉錄為繁體中文，不依賴瀏覽器語音服務（支援 Gemini / Groq / OpenAI）',
+  },
+];
 
 export function ByokModal({
   open,
@@ -179,6 +197,22 @@ export function ByokModal({
           : '未偵測到可用的本機模型，請確認 Ollama 已啟動並下載模型'
       );
       return;
+    }
+    if (draft.voiceEngine === 'ai') {
+      if (!supportsAiAudioTranscription(draft.provider)) {
+        setFormError(
+          `${preset.label} 不支援直接音訊轉錄，使用「AI 語音分析」請改選 Google Gemini、Groq 或 OpenAI`
+        );
+        return;
+      }
+      if (!draft.apiKey.trim()) {
+        setFormError('使用「AI 語音分析」前請先輸入對應供應商的 API Key');
+        return;
+      }
+      if (draft.provider === 'gemini' && !draft.model.trim()) {
+        setFormError('使用 Gemini 語音分析前請先選擇可用模型');
+        return;
+      }
     }
     if (
       draft.storageMode === 'password' &&
@@ -409,6 +443,40 @@ export function ByokModal({
                   建議選擇一般文字對話模型（如輕量快速的 Flash / Mini / Haiku 等）。若選擇語音（TTS／STT）、繪圖或純向量模型，分析時會因不支援文字對話而無法正常回傳結果。
                 </p>
               )}
+            </div>
+
+            <div className="field-group">
+              <span className="field-label">語音辨識引擎</span>
+              <div className="storage-mode-list">
+                {VOICE_ENGINES.map((engine) => (
+                  <label
+                    key={engine.value}
+                    className={`storage-mode-item ${
+                      draft.voiceEngine === engine.value ? 'is-active' : ''
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="voice-engine-mode"
+                      checked={draft.voiceEngine === engine.value}
+                      onChange={() =>
+                        setDraft((prev) => ({ ...prev, voiceEngine: engine.value }))
+                      }
+                    />
+                    <div>
+                      <div className="storage-mode-title">{engine.label}</div>
+                      <div className="storage-mode-desc">{engine.desc}</div>
+                    </div>
+                  </label>
+                ))}
+              </div>
+              {draft.voiceEngine === 'ai' &&
+                !supportsAiAudioTranscription(draft.provider) && (
+                  <p className="field-help" style={{ color: 'var(--danger)' }}>
+                    目前選擇的 {preset.label} 不支援直接音訊轉錄，請改選 Google
+                    Gemini、Groq 或 OpenAI。
+                  </p>
+                )}
             </div>
 
             {preset.requiresKey && (

@@ -10,6 +10,7 @@ import {
 import { IconPickerPopover } from './IconPickerPopover';
 import { VoiceSegmentEditor } from './VoiceSegmentEditor';
 import type { useDraftComposer } from '../hooks/useDraftComposer';
+import type { VoiceEngine } from '../types';
 import { getNoteIconMeta } from '../utils/noteIcons';
 
 export interface NoteComposerProps {
@@ -17,6 +18,8 @@ export interface NoteComposerProps {
   byokEnabled: boolean;
   byokLocked: boolean;
   onOpenTemplateModal: () => void;
+  onOpenByok: () => void;
+  onSwitchVoiceEngine: (engine: VoiceEngine) => void;
   onLearnGlossary: (wrong: string, correct: string) => void;
 }
 
@@ -25,6 +28,8 @@ export function NoteComposer({
   byokEnabled,
   byokLocked,
   onOpenTemplateModal,
+  onOpenByok,
+  onSwitchVoiceEngine,
   onLearnGlossary,
 }: NoteComposerProps) {
   const {
@@ -250,11 +255,66 @@ export function NoteComposer({
         </div>
       )}
 
-      {(voice.error || rerecordVoice.error) && (
-        <div className="interim-banner" style={{ marginTop: 8 }}>
-          <span>{voice.error || rerecordVoice.error}</span>
-        </div>
-      )}
+      {(voice.diagnosticError || rerecordVoice.diagnosticError) && (() => {
+        const diag = voice.diagnosticError || rerecordVoice.diagnosticError!;
+        return (
+          <div
+            className="interim-banner"
+            style={{
+              marginTop: 8,
+              flexDirection: 'column',
+              alignItems: 'flex-start',
+              gap: 6,
+            }}
+            role="alert"
+          >
+            <div style={{ fontWeight: 600 }}>{diag.message}</div>
+            {diag.detail && (
+              <div style={{ fontSize: '0.82rem', opacity: 0.9 }}>{diag.detail}</div>
+            )}
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
+              {diag.suggestedAction === 'switch-to-ai' && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ fontSize: '0.78rem', padding: '4px 10px' }}
+                  onClick={() => {
+                    voice.clearError();
+                    rerecordVoice.clearError();
+                    onSwitchVoiceEngine('ai');
+                  }}
+                >
+                  立即切換為 AI 語音分析
+                </button>
+              )}
+              {diag.suggestedAction === 'switch-to-browser' && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ fontSize: '0.78rem', padding: '4px 10px' }}
+                  onClick={() => {
+                    voice.clearError();
+                    rerecordVoice.clearError();
+                    onSwitchVoiceEngine('browser');
+                  }}
+                >
+                  切回瀏覽器語音
+                </button>
+              )}
+              {diag.suggestedAction === 'open-byok' && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ fontSize: '0.78rem', padding: '4px 10px' }}
+                  onClick={onOpenByok}
+                >
+                  前往設定 AI 語音
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {commandUndoNotice && (
         <div

@@ -223,6 +223,8 @@ export function useDraftComposer({
     lang: 'zh-TW',
     continuous: true,
     maxAlternatives: 5,
+    byokConfig,
+    byokLocked,
     onSessionEnd: () => {
       if (
         parseModeRef.current === 'smart' &&
@@ -317,6 +319,8 @@ export function useDraftComposer({
     lang: 'zh-TW',
     continuous: false,
     maxAlternatives: 5,
+    byokConfig,
+    byokLocked,
     onFinalResult: (result: VoiceRecognitionResult) => {
       const targetId = rerecordingIdRef.current;
       setRerecordingSegmentId(null);

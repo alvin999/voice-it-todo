@@ -604,3 +604,156 @@ export async function editTodoWithVoice(
     summary,
   };
 }
+
+const AUDIO_TRANSCRIPTION_PROVIDERS: ReadonlySet<ByokProvider> = new Set([
+  'gemini',
+  'openai',
+  'groq',
+]);
+
+/**
+ * 判斷供應商是否支援直接上傳音訊進行語音轉文字（STT）。
+ */
+export function supportsAiAudioTranscription(provider: ByokProvider): boolean {
+  return AUDIO_TRANSCRIPTION_PROVIDERS.has(provider);
+}
+
+/**
+ * 判斷目前的 BYOK 設定是否已具備執行 AI 語音轉錄的條件。
+ */
+export function isByokAudioReady(
+  config: ByokConfig | undefined,
+  isLocked = false
+): boolean {
+  if (!config || isLocked) return false;
+  if (!supportsAiAudioTranscription(config.provider)) return false;
+  const preset = PROVIDER_PRESETS[config.provider];
+  if (preset.requiresKey && !config.apiKey.trim()) return false;
+  if (config.provider === 'gemini' && !config.model.trim()) return false;
+  return true;
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const buffer = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function getAudioFilename(mimeType: string): string {
+  if (mimeType.includes('mp4') || mimeType.includes('m4a')) return 'voice.mp4';
+  if (mimeType.includes('ogg')) return 'voice.ogg';
+  if (mimeType.includes('wav')) return 'voice.wav';
+  return 'voice.webm';
+}
+
+/**
+ * 使用已設定的 BYOK AI 供應商將錄製的音訊轉錄為繁體中文文字。
+ * 支援 Gemini（multimodal inlineData）與 OpenAI / Groq（/audio/transcriptions）。
+ */
+export async function transcribeAudioWithByok(
+  audioBlob: Blob,
+  config: ByokConfig,
+  lang = 'zh-TW'
+): Promise<string> {
+  if (!supportsAiAudioTranscription(config.provider)) {
+    throw new Error(
+      `${PROVIDER_PRESETS[config.provider].label} 目前不支援直接音訊轉錄，請改用 Gemini、Groq 或 OpenAI`
+    );
+  }
+
+  const preset = PROVIDER_PRESETS[config.provider];
+  const apiKey = config.apiKey.trim();
+  if (preset.requiresKey && !apiKey) {
+    throw new Error(`尚未設定 ${preset.label} API Key`);
+  }
+
+  const { url: baseUrl, valid } = resolveSafeBaseUrl(config.provider, config.baseUrl);
+  if (!valid) {
+    throw new Error(`不允許的 ${preset.label} API Base URL`);
+  }
+
+  const cleanMimeType = (audioBlob.type || 'audio/webm').split(';')[0].trim();
+
+  if (config.provider === 'gemini') {
+    const model = config.model.trim();
+    if (!model) {
+      throw new Error('尚未選擇 Gemini 模型');
+    }
+    const base64Audio = await blobToBase64(audioBlob);
+    const url = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: '請將這段語音完整轉錄為繁體中文（台灣慣用語）。若語音中沒有清楚內容或僅為環境雜音，請回覆空字串。只輸出轉錄文字本身，不要加任何說明、引號或前綴。',
+              },
+              {
+                inlineData: {
+                  mimeType: cleanMimeType,
+                  data: base64Audio,
+                },
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          temperature: 0,
+          maxOutputTokens: 1024,
+        },
+      }),
+    });
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`Gemini 語音轉錄失敗 (${res.status}): ${errText.slice(0, 160)}`);
+    }
+    const data = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    return (data.candidates?.[0]?.content?.parts?.[0]?.text ?? '').trim();
+  }
+
+  // OpenAI / Groq Whisper 相容端點
+  const sttModel =
+    config.provider === 'groq'
+      ? config.model.includes('whisper')
+        ? config.model
+        : 'whisper-large-v3-turbo'
+      : config.model.includes('whisper') || config.model.includes('transcribe')
+        ? config.model
+        : 'whisper-1';
+
+  const formData = new FormData();
+  formData.append('file', audioBlob, getAudioFilename(cleanMimeType));
+  formData.append('model', sttModel);
+  formData.append('language', lang.split('-')[0] || 'zh');
+  formData.append('prompt', '請使用繁體中文（台灣）輸出逐字稿。');
+
+  const res = await fetch(`${baseUrl}/audio/transcriptions`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: formData,
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(
+      `${preset.label} 語音轉錄失敗 (${res.status}): ${errText.slice(0, 160)}`
+    );
+  }
+  const data = (await res.json()) as { text?: string };
+  return (data.text ?? '').trim();
+}
